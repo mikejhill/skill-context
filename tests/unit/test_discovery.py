@@ -177,6 +177,21 @@ class TestScan:
         assert all(p.severity is Severity.WARNING for p in catalog.problems)
         assert len(catalog.problems) == 5
 
+    def test_escaping_bundle_entry_does_not_hide_its_neighbors(
+        self, ws: Workspace
+    ) -> None:
+        ws.write("outside.md", "---\nname: o\nskills: s\n---\n")
+        ws.context("repo", "team/loose.md", "name: loose\nskills: s")
+        try:
+            (ws.repo / ".agents/context/team/CONTEXT.md").symlink_to(
+                ws.root / "outside.md"
+            )
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        catalog = discover(ws.repo, ws.home)
+        assert [c.name for c in catalog.contexts] == ["loose"]
+        assert any("links outside" in p.message for p in catalog.problems)
+
     def test_project_root_linking_elsewhere_is_ignored(self, ws: Workspace) -> None:
         ws.context("other", "x.md", "name: x\nskills: s")
         try:

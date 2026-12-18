@@ -129,7 +129,10 @@ class Scanner:
             return
         # Match the entry's exact spelling, so a loose `context.md` is not a
         # bundle on a case-insensitive file system either.
-        if depth > 0 and any(e.name == BUNDLE_ENTRY and e.is_file() for e in entries):
+        # An entry linking out of a confined root is ignored, not a bundle.
+        if depth > 0 and any(
+            e.name == BUNDLE_ENTRY and e.is_file() and self._inside(e) for e in entries
+        ):
             self._read_bundle(folder, depth)
             return
         for entry in entries:
@@ -152,8 +155,6 @@ class Scanner:
 
     def _read_bundle(self, folder: Path, depth: int) -> None:
         path = folder / BUNDLE_ENTRY
-        if self._outside(path):
-            return
         document = self._load(path)
         if document is None:
             return

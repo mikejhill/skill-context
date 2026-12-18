@@ -55,6 +55,11 @@ class TestRecorded:
         assert hook.mentioned == ("probe-skill",)
 
 
+def test_relative_cwd_resolves_against_the_fallback() -> None:
+    hook = parse(Harness.CLAUDE, {"hook_event_name": "Stop", "cwd": "src"}, CWD)
+    assert hook.cwd == CWD / "src"
+
+
 class TestClaude:
     def test_other_tools_and_events_do_nothing(self) -> None:
         hook = parse(
@@ -140,6 +145,12 @@ class TestCodex:
             ("awk -f prog.awk skills/a/SKILL.md", ("a",)),
             ("Get-Content -Path 'C:/x y/skills/a/SKILL.md'", ("a",)),
             ("grep -r skills/a/SKILL.md", ()),
+            ('"/usr/bin/cat" "skills/review/SKILL.md"', ("review",)),
+            ("cat template.md > skills/review/SKILL.md", ()),
+            ("cat >skills/review/SKILL.md <<'EOF'", ()),
+            ("cat x.md 2>> skills/a/SKILL.md", ()),
+            ("cat < skills/a/SKILL.md", ("a",)),
+            ("cat <skills/b/SKILL.md", ("b",)),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:

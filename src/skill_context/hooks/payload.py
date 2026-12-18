@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,6 +52,7 @@ _RESET_SOURCES = frozenset({"compact", "clear"})
 _SKILL_OPERAND = re.compile(
     r"(?:^|[/\\])skills[/\\]([^/\\]+)[/\\]SKILL\.md$", re.IGNORECASE
 )
+_REDIRECT = re.compile(r"(?P<op>\d*>>?|<<-?|<)(?P<target>.*)", re.DOTALL)
 _PROGRAM_READERS = frozenset({"sed", "awk"})
 _PROGRAM_OPTIONS = frozenset({"-e", "-f", "--expression", "--file"})
 _READERS = frozenset(
@@ -99,7 +100,12 @@ def _mapping(value: object) -> Mapping[str, object]:
 
 def _cwd(payload: Mapping[str, object], fallback: Path) -> Path:
     value = _text(payload, "cwd")
-    return fallback if value is None else Path(value)
+    if value is None:
+        return fallback
+    # A relative cwd resolves against the hook's own folder; an absolute one,
+    # in either platform's form, stands as given.
+    absolute = Path(value).is_absolute() or PureWindowsPath(value).is_absolute()
+    return Path(value) if absolute else fallback / value
 
 
 def _unique(items: list[str]) -> tuple[str, ...]:
@@ -114,8 +120,10 @@ def skills_in_command(command: str) -> tuple[str, ...]:
     """
     found: list[str] = []
     inner = _SHELL.sub("", command.strip(), count=1)
-    if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'":
-        inner = inner[1:-1]
+    whole = _words(inner)
+    # A script quoted whole (`bash -lc 'cat x'`) is one word; unwrap it.
+    if len(whole) == 1 and inner[:1] in {'"', "'"}:
+        inner = whole[0]
     for segment in _segments(inner):
         words = _words(segment.strip().lstrip("&"))
         if words and _reader(words[0]):
@@ -159,8 +167,17 @@ def _file_operands(words: list[str]) -> list[str]:
     operands: list[str] = []
     skip = False
     for word in words[1:]:
+        redirect = _REDIRECT.fullmatch(word)
         if skip:
             skip = False
+        elif redirect is not None:
+            # `< file` is read; `> file`, `2>> log`, and `<< EOF` are not.
+            target = redirect.group("target")
+            if redirect.group("op") == "<":
+                if target:
+                    operands.append(target)
+            else:
+                skip = not target
         elif word in _PROGRAM_OPTIONS and program:
             skip, program = True, False
         elif not word.startswith("-"):
