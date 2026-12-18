@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from skill_context.hooks.installed import is_installed, skill_folders
+from skill_context.hooks.ledger import STALE_AFTER_SECONDS, Ledger, cache_dir
+from skill_context.hooks.output import hook_output
+from skill_context.hooks.payload import Harness
+from skill_context.hooks.runner import HookRunner
+from tests.conftest import Workspace
+
+
+class TestInstalled:
+    def test_project_and_user_folders(self, ws: Workspace) -> None:
+        folders = skill_folders(ws.repo, ws.home, {"CODEX_HOME": str(ws.root / "cx")})
+        assert folders[0] == ws.repo / ".agents/skills"
+        assert ws.home / ".agents/skills" in folders
+        assert ws.root / "cx/skills" in folders
+        assert ws.home / ".copilot/skills" in folders
+
+    def test_finds_skill_files(self, ws: Workspace) -> None:
+        ws.skill("a")
+        ws.write("repo/.github/skills/b/SKILL.md", "x")
+        folders = skill_folders(ws.repo, ws.home, {})
+        assert is_installed("a", folders)
+        assert is_installed("plug:b", folders)
+        assert not is_installed("c", folders)
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "a/b", f"a{os.sep}b"])
+    def test_rejects_paths(self, ws: Workspace, name: str) -> None:
+        assert not is_installed(name, skill_folders(ws.repo, ws.home, {}))
+
+
+class TestLedger:
+    def test_records_resets_and_isolates_sessions(self, tmp_path: Path) -> None:
+        ledger = Ledger(tmp_path / "c")
+        assert ledger.seen("s") == set()
+        ledger.record("s", ["a"])
+        ledger.record("s", ["b"])
+        assert ledger.seen("s") == {"a", "b"}
+        assert ledger.seen("other") == set()
+        ledger.reset("s")
+        assert ledger.seen("s") == set()
+        ledger.reset("never")
+
+    def test_corrupt_records_count_as_empty(self, tmp_path: Path) -> None:
+        ledger = Ledger(tmp_path)
+        ledger.record("s", ["a"])
+        (record,) = tmp_path.glob("*.json")
+        record.write_text("{bad", encoding="utf-8")
+        assert ledger.seen("s") == set()
+        record.write_text('{"a": 1}', encoding="utf-8")
+        assert ledger.seen("s") == set()
+        record.write_text('["a", 1]', encoding="utf-8")
+        assert ledger.seen("s") == {"a"}
+
+    def test_prunes_stale_records(self, tmp_path: Path) -> None:
+        ledger = Ledger(tmp_path)
+        ledger.record("old", ["a"])
+        (old,) = tmp_path.glob("*.json")
+        stale = time.time() - STALE_AFTER_SECONDS - 10
+        os.utime(old, (stale, stale))
+        ledger.record("new", ["b"])
+        assert not old.exists()
+        assert ledger.seen("new") == {"b"}
+
+    def test_failed_write_leaves_no_temp_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ledger = Ledger(tmp_path)
+
+        def fail(self: Path, target: Path) -> Path:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(Path, "replace", fail)
+        with pytest.raises(OSError, match="disk full"):
+            ledger.record("s", ["a"])
+        assert list(tmp_path.iterdir()) == []
+
+    def test_cache_dir(self, tmp_path: Path) -> None:
+        home = tmp_path
+        tail = Path("agent-skills/skill-context/sessions")
+        assert cache_dir(home, {"SKILL_CONTEXT_CACHE_DIR": "/c"}) == Path("/c")
+        assert cache_dir(home, {}, "linux") == home / ".cache" / tail
+        assert cache_dir(home, {"XDG_CACHE_HOME": "/x"}, "linux") == Path("/x") / tail
+        assert cache_dir(home, {}, "darwin") == home / "Library/Caches" / tail
+        assert cache_dir(home, {"LOCALAPPDATA": "/l"}, "win32") == Path("/l") / tail
+        assert cache_dir(home, {}, "win32") == home / "AppData/Local" / tail
+
+
+class TestOutput:
+    def test_claude_and_codex_use_hook_specific_output(self) -> None:
+        for harness in (Harness.CLAUDE, Harness.CODEX):
+            assert json.loads(hook_output(harness, "PostToolUse", "ctx")) == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": "ctx",
+                }
+            }
+
+    def test_copilot_uses_top_level_context(self) -> None:
+        assert json.loads(hook_output(Harness.COPILOT, "postToolUse", "é")) == {
+            "additionalContext": "é"
+        }
+
+
+def claude_skill(skill: str, cwd: Path, session: str | None = "s") -> str:
+    payload: dict[str, object] = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Skill",
+        "tool_input": {"skill": skill},
+        "cwd": str(cwd),
+    }
+    if session is not None:
+        payload["session_id"] = session
+    return json.dumps(payload)
+
+
+class TestRunner:
+    @pytest.fixture
+    def runner(self, ws: Workspace) -> HookRunner:
+        return HookRunner(home=ws.home, env={}, ledger=Ledger(ws.root / "cache"))
+
+    def context_of(self, output: str) -> str:
+        return str(json.loads(output)["hookSpecificOutput"]["additionalContext"])
+
+    def test_injects_once_per_session(self, ws: Workspace, runner: HookRunner) -> None:
+        ws.context("home", "j.md", "name: j\nskills: java-*", "Root: com.x")
+        first = runner.run(Harness.CLAUDE, claude_skill("java-a", ws.repo), ws.repo)
+        assert "Root: com.x" in self.context_of(first)
+        assert (
+            runner.run(Harness.CLAUDE, claude_skill("java-a", ws.repo), ws.repo) == ""
+        )
+        other = runner.run(Harness.CLAUDE, claude_skill("java-b", ws.repo), ws.repo)
+        assert "Skill context for java-b" in self.context_of(other)
+
+    def test_edited_context_is_injected_again(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        path = ws.context("home", "j.md", "name: j\nskills: s", "v1")
+        runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        path.write_text("---\nname: j\nskills: s\n---\nv2", encoding="utf-8")
+        again = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        assert "v2" in self.context_of(again)
+
+    def test_reset_allows_injection_again(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "j.md", "name: j\nskills: s", "body")
+        runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        reset = json.dumps({"hook_event_name": "PreCompact", "session_id": "s"})
+        assert runner.run(Harness.CLAUDE, reset, ws.repo) == ""
+        assert runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo) != ""
+
+    def test_reset_without_session_is_harmless(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        assert (
+            runner.run(Harness.CLAUDE, '{"hook_event_name": "PreCompact"}', ws.repo)
+            == ""
+        )
+
+    def test_without_session_always_injects(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "j.md", "name: j\nskills: s", "body")
+        payload = claude_skill("s", ws.repo, session=None)
+        assert runner.run(Harness.CLAUDE, payload, ws.repo) != ""
+        assert runner.run(Harness.CLAUDE, payload, ws.repo) != ""
+        assert not (ws.root / "cache").exists()
+
+    def test_no_match_or_no_skill_prints_nothing(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        assert runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo) == ""
+        assert runner.run(Harness.CLAUDE, "", ws.repo) == ""
+        assert runner.run(Harness.CLAUDE, "[1]", ws.repo) == ""
+
+    def test_mentions_count_only_for_installed_skills(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "all.md", "name: all\nskills: '*'", "everything")
+        ws.skill("real")
+        prompt = json.dumps(
+            {
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "m",
+                "cwd": str(ws.repo),
+                "prompt": "use $real and $HOME",
+            }
+        )
+        text = self.context_of(runner.run(Harness.CODEX, prompt, ws.repo))
+        assert "Skill context for real" in text
+        assert "Skill context for HOME" not in text
+
+    def test_copilot_output_and_harness_filter(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context(
+            "home", "c.md", "name: c\nskills: s\nharnesses: [claude]", "only claude"
+        )
+        ws.context(
+            "home", "p.md", "name: p\nskills: s\nharnesses: [copilot]", "copilot"
+        )
+        payload = json.dumps(
+            {"sessionId": "p", "toolName": "skill", "toolArgs": {"skill": "s"}}
+        )
+        output = json.loads(
+            runner.run(Harness.COPILOT, payload, ws.repo, "postToolUse")
+        )
+        assert "copilot" in output["additionalContext"]
+        assert "only claude" not in output["additionalContext"]
+
+    def test_bad_json_raises(self, ws: Workspace, runner: HookRunner) -> None:
+        with pytest.raises(ValueError, match="Expecting"):
+            runner.run(Harness.CLAUDE, "{", ws.repo)

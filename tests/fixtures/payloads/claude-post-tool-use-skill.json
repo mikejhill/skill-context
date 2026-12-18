@@ -1,0 +1,1 @@
+{"session_id": "c-1", "transcript_path": "C:\\Users\\u\\.claude\\projects\\p\\c-1.jsonl", "cwd": "C:\\work\\probe", "permission_mode": "default", "hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_input": {"skill": "probe-skill"}, "tool_response": {"success": true, "commandName": "probe-skill"}, "tool_use_id": "toolu_1"}

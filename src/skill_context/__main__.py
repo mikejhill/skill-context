@@ -1,0 +1,81 @@
+"""Entry point: `skill-context` and `python -m skill_context`."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, NoReturn, TextIO
+
+from skill_context.cli import CommandLine, Commands
+from skill_context.exceptions import AppError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+LOG = logging.getLogger("skill_context")
+
+
+class Application:
+    """Parse arguments, run the command, and map failures to exit codes."""
+
+    @staticmethod
+    def main() -> NoReturn:
+        """Run with the process's arguments and streams, then exit."""
+        sys.exit(
+            Application.run(
+                sys.argv[1:],
+                stdin=sys.stdin,
+                stdout=sys.stdout,
+                env=os.environ,
+                home=Path.home(),
+                cwd=Path.cwd(),
+            )
+        )
+
+    @staticmethod
+    def run(  # noqa: PLR0913 - every input is injected for tests
+        argv: Sequence[str],
+        *,
+        stdin: TextIO,
+        stdout: TextIO,
+        env: Mapping[str, str],
+        home: Path,
+        cwd: Path,
+    ) -> int:
+        """Run one command; return its exit code."""
+        try:
+            invocation = CommandLine.parse(argv, cwd)
+        except AppError as err:
+            sys.stderr.write(f"{err}\n")
+            return err.exit_code
+        logging.basicConfig(
+            level=logging.DEBUG if invocation.verbose else logging.WARNING,
+            format="skill-context: %(levelname)s: %(message)s",
+            stream=sys.stderr,
+        )
+        commands = Commands(home=home, env=env, stdin=stdin, stdout=stdout)
+        try:
+            return commands.run(invocation)
+        except KeyboardInterrupt:
+            return 130
+        except AppError as err:
+            if invocation.command == "hook":
+                return Application.hook_failed(err)
+            LOG.error("%s", err)  # noqa: TRY400 - expected failures need no traceback
+            return err.exit_code
+        except Exception as err:
+            if invocation.command == "hook":
+                return Application.hook_failed(err)
+            raise
+
+    @staticmethod
+    def hook_failed(err: BaseException) -> int:
+        """A hook never blocks the harness: log the failure and inject nothing."""
+        LOG.warning("hook skipped: %s", err)
+        return 0
+
+
+if __name__ == "__main__":
+    Application.main()

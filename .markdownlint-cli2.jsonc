@@ -1,0 +1,8 @@
+{
+  "config": {
+    "MD013": { "line_length": 80, "tables": false, "code_blocks": false },
+    "MD033": { "allowed_elements": ["picture", "source", "img", "details", "summary"] },
+    "MD024": { "siblings_only": true }
+  },
+  "ignores": [".venv/**", ".tmp/**", "node_modules/**", "CHANGELOG.md", "CLAUDE.md"]
+}

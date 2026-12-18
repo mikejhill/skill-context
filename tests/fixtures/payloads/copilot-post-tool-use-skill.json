@@ -1,0 +1,1 @@
+{"sessionId": "p-1", "timestamp": 1797566400000, "cwd": "C:\\work\\probe", "toolName": "skill", "toolArgs": {"skill": "probe-skill"}, "toolResult": {"resultType": "success", "textResultForLlm": "Skill loaded"}}

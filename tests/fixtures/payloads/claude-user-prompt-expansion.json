@@ -1,0 +1,1 @@
+{"session_id": "c-2", "transcript_path": "/t.jsonl", "cwd": "/work/probe", "hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command", "command_name": "probe-skill", "command_args": "", "command_source": "projectSettings", "prompt": "/probe-skill"}

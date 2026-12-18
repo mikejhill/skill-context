@@ -1,0 +1,151 @@
+"""Merge skill-context's hooks into a harness's JSON configuration."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+
+from skill_context.exceptions import InstallError
+from skill_context.install.plan import (
+    TIMEOUT_SECONDS,
+    Registration,
+    Target,
+    is_own,
+)
+
+JsonObject = dict[str, object]
+
+
+def load(path: Path) -> JsonObject:
+    """Read a JSON object file; a missing file is an empty object.
+
+    Raises:
+        InstallError: The file exists but is not a JSON object, so writing it
+            would lose the user's settings.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as err:
+        raise InstallError(f"cannot read {path}: {err}") from err
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError as err:
+        raise InstallError(f"{path} is not valid JSON ({err}); fix it first") from err
+    if not isinstance(data, dict):
+        raise InstallError(f"{path} must hold a JSON object; fix it first")
+    return {str(key): value for key, value in data.items()}
+
+
+def save(path: Path, data: Mapping[str, object]) -> None:
+    """Write JSON atomically, so a crash never leaves a half-written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+        Path(temp).replace(path)
+    except OSError as err:
+        Path(temp).unlink(missing_ok=True)
+        raise InstallError(f"cannot write {path}: {err}") from err
+
+
+def _hooks(data: JsonObject, path: Path) -> dict[str, object]:
+    raw = data.get("hooks", {})
+    if not isinstance(raw, dict):
+        raise InstallError(f"'hooks' in {path} must be an object; fix it first")
+    hooks: JsonObject = {str(key): value for key, value in raw.items()}
+    data["hooks"] = hooks
+    return hooks
+
+
+def strip_grouped(data: JsonObject, path: Path) -> JsonObject:
+    """Remove skill-context entries from Claude/Codex style `hooks` groups."""
+    result = copy.deepcopy(data)
+    hooks = _hooks(result, path)
+    for event in list(hooks):
+        groups = hooks[event]
+        if not isinstance(groups, list):
+            continue
+        kept: list[object] = []
+        for group in groups:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                inner = [h for h in group["hooks"] if not _is_own_entry(h)]
+                if not inner:
+                    continue
+                group = {**group, "hooks": inner}  # noqa: PLW2901
+            kept.append(group)
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    if not hooks:
+        del result["hooks"]
+    return result
+
+
+def _is_own_entry(entry: object) -> bool:
+    return isinstance(entry, dict) and is_own(entry.get("command"))
+
+
+def add_grouped(
+    data: JsonObject, path: Path, items: tuple[Registration, ...]
+) -> JsonObject:
+    """Add Claude/Codex style hook groups after removing earlier ones."""
+    result = strip_grouped(data, path)
+    hooks = _hooks(result, path)
+    for item in items:
+        group: JsonObject = {}
+        if item.matcher is not None:
+            group["matcher"] = item.matcher
+        group["hooks"] = [
+            {"type": "command", "command": item.command, "timeout": TIMEOUT_SECONDS}
+        ]
+        groups = hooks.setdefault(item.event, [])
+        if not isinstance(groups, list):
+            raise InstallError(f"hooks.{item.event} in {path} must be a list")
+        groups.append(group)
+    return result
+
+
+def copilot_file(items: tuple[Registration, ...]) -> JsonObject:
+    """A Copilot CLI hooks file (version 1) that holds only skill-context's hooks."""
+    hooks: dict[str, list[JsonObject]] = {}
+    for item in items:
+        entry: JsonObject = {
+            "type": "command",
+            "bash": item.command,
+            "powershell": item.command,
+            "timeoutSec": TIMEOUT_SECONDS,
+        }
+        if item.matcher is not None:
+            entry["matcher"] = item.matcher
+        hooks.setdefault(item.event, []).append(entry)
+    return {"version": 1, "hooks": hooks}
+
+
+def has_own(data: Mapping[str, object], target: Target) -> bool:
+    """Whether the configuration already holds a skill-context hook."""
+    hooks = data.get("hooks")
+    if not isinstance(hooks, Mapping):
+        return False
+    for groups in hooks.values():
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            if target is Target.COPILOT:
+                own = is_own(group.get("bash"))
+            else:
+                inner = group.get("hooks")
+                own = isinstance(inner, list) and any(_is_own_entry(h) for h in inner)
+            if own:
+                return True
+    return False

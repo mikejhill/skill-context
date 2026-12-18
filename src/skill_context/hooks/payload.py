@@ -1,0 +1,162 @@
+"""Read a harness hook payload: which skills loaded, and in which session."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+class Harness(StrEnum):
+    """A harness whose hooks this tool understands."""
+
+    CLAUDE = "claude"
+    CODEX = "codex"
+    COPILOT = "copilot"
+
+
+@dataclass(frozen=True, slots=True)
+class HookEvent:
+    """What one hook invocation means for skill context.
+
+    Attributes:
+        event: The hook event name as the harness spells it.
+        skills: Skills this event loaded (direct tool use) or mentioned.
+        mentioned: Names that came from the user's prompt; they count only
+            when an installed skill has that name.
+        session_id: The harness session, when the payload names one.
+        cwd: The session's working directory.
+        reset: The conversation was compacted or cleared, so earlier
+            injections are gone.
+    """
+
+    event: str
+    cwd: Path
+    session_id: str | None = None
+    skills: tuple[str, ...] = ()
+    mentioned: tuple[str, ...] = ()
+    reset: bool = False
+
+
+_RESET_SOURCES = frozenset({"compact", "clear"})
+_SKILL_FILE = re.compile(
+    r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?![\w.])""",
+    re.IGNORECASE,
+)
+_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+_DOLLAR_MENTION = re.compile(rf"(?<![\w$])\$({_NAME})")
+_SLASH_COMMAND = re.compile(rf"^\s*/((?:{_NAME}:)?{_NAME})(?=\s|$)")
+
+
+def _text(payload: Mapping[str, object], key: str) -> str | None:
+    value = payload.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _cwd(payload: Mapping[str, object], fallback: Path) -> Path:
+    value = _text(payload, "cwd")
+    return fallback if value is None else Path(value)
+
+
+def _unique(items: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(item for item in items if item))
+
+
+def skills_in_command(command: str) -> tuple[str, ...]:
+    """Skill names whose `skills/<name>/SKILL.md` a shell command reads."""
+    return _unique(_SKILL_FILE.findall(command))
+
+
+def _claude(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:
+    session = _text(payload, "session_id")
+    if event in {"PreToolUse", "PostToolUse"} and payload.get("tool_name") == "Skill":
+        tool_input = _mapping(payload.get("tool_input"))
+        skill = _text(tool_input, "skill") or _text(tool_input, "command")
+        return HookEvent(event, cwd, session, skills=_unique([skill or ""]))
+    if event == "UserPromptExpansion":
+        name = (_text(payload, "command_name") or "").lstrip("/")
+        return HookEvent(event, cwd, session, skills=_unique([name]))
+    return _reset_event(payload, event, cwd, session)
+
+
+def _codex(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:
+    session = _text(payload, "session_id")
+    if event in {"PreToolUse", "PostToolUse"}:
+        command = _mapping(payload.get("tool_input")).get("command")
+        if isinstance(command, list):
+            command = " ".join(str(part) for part in command)
+        found = skills_in_command(command) if isinstance(command, str) else ()
+        return HookEvent(event, cwd, session, skills=found)
+    if event == "UserPromptSubmit":
+        prompt = _text(payload, "prompt") or ""
+        mentioned = _unique(_DOLLAR_MENTION.findall(prompt))
+        return HookEvent(event, cwd, session, mentioned=mentioned)
+    return _reset_event(payload, event, cwd, session)
+
+
+def _copilot(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:
+    session = _text(payload, "sessionId") or _text(payload, "session_id")
+    kind = event.casefold()
+    if kind in {"posttooluse", "pretooluse"}:
+        tool = _text(payload, "toolName") or _text(payload, "tool_name")
+        if tool != "skill":
+            return HookEvent(event, cwd, session)
+        args = _mapping(payload.get("toolArgs", payload.get("tool_input")))
+        skill = _text(args, "skill") or ""
+        return HookEvent(event, cwd, session, skills=_unique([skill]))
+    if kind == "userpromptsubmitted":
+        match = _SLASH_COMMAND.match(_text(payload, "prompt") or "")
+        mentioned = (match.group(1),) if match else ()
+        return HookEvent(event, cwd, session, mentioned=mentioned)
+    return _reset_event(payload, event, cwd, session)
+
+
+def _reset_event(
+    payload: Mapping[str, object], event: str, cwd: Path, session: str | None
+) -> HookEvent:
+    compacting = event.casefold() in {"precompact", "postcompact"}
+    restarted = event.casefold() == "sessionstart" and (
+        _text(payload, "source") in _RESET_SOURCES
+    )
+    return HookEvent(event, cwd, session, reset=compacting or restarted)
+
+
+_PARSERS: dict[Harness, Callable[[Mapping[str, object], str, Path], HookEvent]] = {
+    Harness.CLAUDE: _claude,
+    Harness.CODEX: _codex,
+    Harness.COPILOT: _copilot,
+}
+
+
+def parse(
+    harness: Harness, payload: Mapping[str, object], cwd: Path, event: str | None = None
+) -> HookEvent:
+    """Interpret a payload. `event` overrides the payload's own event name.
+
+    Copilot's payloads do not name their event, so its hooks pass it.
+    """
+    name = (
+        event
+        or _text(payload, "hook_event_name")
+        or _text(payload, "hookEventName")
+        or ""
+    )
+    return _PARSERS[harness](payload, name, _cwd(payload, cwd))
