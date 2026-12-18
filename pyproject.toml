@@ -1,6 +1,6 @@
 [project]
 name = "skill-context"
-version = "0.0.0"
+version = "0.1.0"
 description = "Inject user and organization context into agent skills at load time, without editing the skills."
 readme = "README.md"
 license = "MIT"
