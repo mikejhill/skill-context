@@ -1,0 +1,287 @@
+name: CI
+
+on:
+  pull_request:
+    # edited: a retitled pull request gets its title checked again
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # On main every commit keeps its result; releases are cut from verified commits
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_COLOR: "1"
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync
+      - name: Check formatting
+        run: uv run ruff format --check --diff .
+      - name: Lint
+        run: uv run ruff check --output-format=github .
+      - name: Import boundaries
+        run: uv run lint-imports
+
+  markdown:
+    name: Markdown lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: "**/*.md"
+
+  typecheck:
+    name: Type check (ty, every rule at error)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync
+      - run: uv run ty check --output-format github
+
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Diff coverage compares against the base branch
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          python-version: ${{ matrix.python }}
+      - run: uv sync
+      - name: Unit, property, and end-to-end tests with coverage
+        shell: bash
+        run: >-
+          uv run pytest --cov --cov-report=xml --cov-report=term
+          --junitxml=junit-${{ matrix.os }}-py${{ matrix.python }}.xml
+      - name: Diff coverage (lines this pull request changes)
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        shell: bash
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set +e
+          uvx diff-cover@10.6.0 coverage.xml --compare-branch "origin/$BASE" \
+            --fail-under 90 --markdown-report diff-coverage.md
+          status=$?
+          [ -f diff-coverage.md ] && cat diff-coverage.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            junit-*.xml
+            coverage.xml
+          if-no-files-found: ignore
+
+  build:
+    name: Build and verify distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Check package metadata
+        run: uvx twine check --strict dist/*
+      - name: Install the wheel in a clean environment and answer a hook
+        run: |
+          uv venv --python 3.13 .smoke
+          uv pip install --python .smoke dist/*.whl
+          .smoke/bin/skill-context --version
+          home=$(mktemp -d)
+          mkdir -p "$home/.agents/context"
+          printf -- '---\nname: smoke\nskills: s\n---\nSmoke body\n' > "$home/.agents/context/smoke.md"
+          payload='{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"s"}}'
+          out=$(echo "$payload" | HOME="$home" SKILL_CONTEXT_CACHE_DIR="$home/cache" \
+            .smoke/bin/skill-context hook --harness claude --cwd "$home")
+          echo "$out"
+          grep -q "Smoke body" <<< "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  audit:
+    name: Dependency vulnerability audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Audit locked runtime and dev dependencies
+        env:
+          NO_COLOR: "1"
+          FORCE_COLOR: ""
+        # pip-audit exits 1 for findings and for fatal errors alike, so the gate
+        # reads its JSON report: a missing or partial report fails as a scanner
+        # error, and only vulnerabilities with a fixed version fail the build.
+        run: |
+          uv export --quiet --frozen --all-groups --no-emit-project --no-header \
+            --output-file requirements-audit.txt
+          # Drop environment markers so platform-specific packages are audited too
+          sed -E -i '/^[A-Za-z0-9]/s/ ;[^\\]*/ /' requirements-audit.txt
+          uvx pip-audit --disable-pip --require-hashes --requirement requirements-audit.txt \
+            --format json --output audit.json || true
+          python3 - <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          exported = {
+              re.split(r"[=; ]", line, maxsplit=1)[0].lower().replace("_", "-")
+              for line in Path("requirements-audit.txt").read_text().splitlines()
+              if re.match(r"[A-Za-z0-9]", line)
+          }
+          try:
+              report = json.loads(Path("audit.json").read_text())
+              records = {d["name"].lower().replace("_", "-"): d for d in report["dependencies"]}
+          except (OSError, ValueError, KeyError, TypeError) as err:
+              sys.exit(f"pip-audit produced no valid report: {err}")
+          missing = sorted(exported - records.keys())
+          skipped = sorted(n for n, d in records.items() if d.get("skip_reason"))
+          if missing or skipped:
+              sys.exit(f"Audit incomplete. Missing: {missing}. Skipped: {skipped}")
+          fixable = unfixed = 0
+          for name, dep in sorted(records.items()):
+              for vuln in dep.get("vulns", []):
+                  fixes = ", ".join(vuln.get("fix_versions", []))
+                  if fixes:
+                      fixable += 1
+                      print(f"::error::{name} {dep['version']}: {vuln['id']} (fixed in {fixes})")
+                  else:
+                      unfixed += 1
+                      print(f"::warning::{name} {dep['version']}: {vuln['id']} (no fix yet)")
+          print(f"Audited {len(records)} locked packages: {fixable} fixable, {unfixed} without a fix")
+          sys.exit(1 if fixable else 0)
+          PY
+
+  workflows:
+    name: Workflow lint and security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+
+  pr-title:
+    name: Conventional PR title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            docs
+            test
+            refactor
+            build
+            ci
+            chore
+            style
+            revert
+          requireScope: false
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: on-failure
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [lint, markdown, typecheck, test, build, audit, workflows, pr-title, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        # pr-title and dependency-review run only for pull requests; elsewhere
+        # they are skipped, which counts as passing.
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "A required job finished with: $result"
+              exit 1
+            fi
+          done

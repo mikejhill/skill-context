@@ -1,0 +1,1 @@
+{"session_id": "x-1", "transcript_path": null, "cwd": "C:\\work\\probe", "hook_event_name": "PostToolUse", "model": "gpt-6.3-astra", "permission_mode": "default", "turn_id": "t1", "tool_name": "Bash", "tool_use_id": "call_1", "tool_input": {"command": "Get-Content -Raw -LiteralPath .agents/skills/probe-skill/SKILL.md"}, "tool_response": "---\nname: probe-skill\n---\n"}

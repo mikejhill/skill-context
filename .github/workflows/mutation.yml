@@ -1,0 +1,151 @@
+name: Mutation testing
+
+# An asynchronous signal on the default branch, never a pull request gate.
+# A complete run below the floor opens (or updates) one score issue; a run
+# that crashes or finishes incomplete opens a separate execution issue and is
+# never scored.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-default-branch
+  cancel-in-progress: false
+
+env:
+  FORCE_COLOR: "1"
+  UV_LOCKED: "1"
+  PYTHONUTF8: "1"
+  MUTATION_FLOOR: "80"
+
+jobs:
+  mutate:
+    name: Mutation score
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync --group mutation
+      - name: Verify the baseline the mutants are measured against
+        run: uv run pytest tests/unit -p no:randomly -q
+      # Reuse last run's verdicts for functions whose source has not changed.
+      # mutmut does not notice edited tests, so a test change starts cold.
+      - name: Restore mutmut's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants/
+          key: mutmut-${{ hashFiles('uv.lock') }}-${{ hashFiles('tests/**/*.py', 'scripts/**/*.py') }}-${{ hashFiles('src/**/*.py') }}
+          restore-keys: mutmut-${{ hashFiles('uv.lock') }}-${{ hashFiles('tests/**/*.py', 'scripts/**/*.py') }}-
+      # mutmut measures coverage (mutate_only_covered_lines) against the files
+      # under mutants/ before it regenerates them, so restored mutant sources
+      # would silently drop mutants. Keep only the verdicts and stats.
+      - name: Drop restored mutant sources
+        if: steps.cache.outputs.cache-matched-key != ''
+        run: find mutants -name '*.py' -type f -delete
+      - name: Run mutmut
+        id: run
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          uv run --group mutation mutmut run --max-children "$(nproc)" 2>&1 | tail -n 50
+      - name: Save mutmut's cache
+        if: steps.run.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants/
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Score
+        id: report
+        if: always()
+        run: |
+          mkdir -p mutants
+          set +e
+          uv run --group mutation mutmut results --all true > mutants/results.txt
+          extracted=$?
+          uv run python scripts/mutation_report.py mutants/results.txt \
+            --summary mutation-summary.md --json mutation-score.json
+          code=$?
+          set -e
+          # A partial results file must never be scored as a pass.
+          if [ "$extracted" -ne 0 ]; then code=2; fi
+          cat mutation-summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RUN_OUTCOME" != "success" ]; then code=2; fi
+          case $code in
+            0) echo "verdict=pass" >> "$GITHUB_OUTPUT" ;;
+            1) echo "verdict=below-floor" >> "$GITHUB_OUTPUT" ;;
+            *) echo "verdict=execution-failure" >> "$GITHUB_OUTPUT" ;;
+          esac
+        env:
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-results
+          path: |
+            mutants/results.txt
+            mutation-summary.md
+            mutation-score.json
+          if-no-files-found: warn
+      - name: Fail unless the score passed
+        env:
+          VERDICT: ${{ steps.report.outputs.verdict }}
+        run: test "$VERDICT" = pass
+
+  alert:
+    name: Raise or clear mutation alerts
+    needs: mutate
+    if: always() && needs.mutate.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update, or close the alert issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT: ${{ needs.mutate.outputs.verdict || 'execution-failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          alert() {
+            label=$1 title=$2 body=$3
+            gh label create "$label" --repo "$GITHUB_REPOSITORY" --color B60205 2>/dev/null || true
+            number=$(gh issue list --repo "$GITHUB_REPOSITORY" --label "$label" --state open --json number --jq '.[0].number')
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --label "$label" --title "$title" --body "$body"
+            fi
+          }
+          clear() {
+            for number in $(gh issue list --repo "$GITHUB_REPOSITORY" --label "$1" --state open --json number --jq '.[].number'); do
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Resolved by $RUN_URL ($SHA)."
+            done
+          }
+          case "$VERDICT" in
+            pass)
+              clear mutation-score
+              clear mutation-run-failure ;;
+            below-floor)
+              clear mutation-run-failure
+              alert mutation-score "Mutation score below the floor" \
+                "The mutation score on $SHA is below the floor. Results: $RUN_URL" ;;
+            *)
+              alert mutation-run-failure "Mutation testing did not complete" \
+                "Mutation testing on $SHA crashed or finished incomplete, so no score was recorded. Run: $RUN_URL" ;;
+          esac
