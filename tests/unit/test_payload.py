@@ -116,6 +116,11 @@ class TestCodex:
             ("cat skills/a/SKILL.mdx", ()),
             ("cat myskills/a/SKILL.md", ()),
             ("cat .agents/skills/a/references/x.md", ()),
+            ("git status -- .agents/skills/review/SKILL.md", ()),
+            ("git add skills/a/SKILL.md", ()),
+            ("ls skills/a/SKILL.md", ()),
+            ("type.exe skills\\a\\SKILL.md", ("a",)),
+            ("echo x; head -n 5 skills/a/SKILL.md", ("a",)),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:

@@ -50,6 +50,11 @@ _SKILL_FILE = re.compile(
     r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?![\w.])""",
     re.IGNORECASE,
 )
+_READER = re.compile(
+    r"(?:^|[\s;&|(`])(?:cat|type|get-content|gc|sed|head|tail|less|more|bat|nl|awk)"
+    r"(?:\.exe)?(?=\s)",
+    re.IGNORECASE,
+)
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 _DOLLAR_MENTION = re.compile(rf"(?<![\w$])\$({_NAME})")
 _SLASH_COMMAND = re.compile(rf"^\s*/((?:{_NAME}:)?{_NAME})(?=\s|$)")
@@ -81,7 +86,13 @@ def _unique(items: list[str]) -> tuple[str, ...]:
 
 
 def skills_in_command(command: str) -> tuple[str, ...]:
-    """Skill names whose `skills/<name>/SKILL.md` a shell command reads."""
+    """Skill names whose `skills/<name>/SKILL.md` a shell command reads.
+
+    Only commands that print file contents count, so listing, staging, or
+    diffing a skill file does not.
+    """
+    if not _READER.search(command):
+        return ()
     return _unique(_SKILL_FILE.findall(command))
 
 

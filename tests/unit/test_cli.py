@@ -200,8 +200,12 @@ class TestCommands:
         assert "codex" not in out
 
     def test_install_needs_a_command_in_a_dev_build(
-        self, ws: Workspace, caplog: pytest.LogCaptureFixture
+        self,
+        ws: Workspace,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        monkeypatch.setattr("skill_context.cli.VERSION", "0.0.0")
         result = run(ws, "install")
         assert result.code == 2
         assert "unreleased build" in caplog.text
@@ -211,6 +215,60 @@ class TestCommands:
         out = run(ws, "doctor").out
         assert f"  {ws.home / '.agents' / 'context'}" in out
         assert "contexts: 1, problems: 0" in out
+
+
+class TestFindings:
+    def test_install_uses_the_released_version(
+        self, ws: Workspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("skill_context.cli.VERSION", "4.5.6")
+        assert run(ws, "install", "--harness", "claude").code == 0
+        settings = (ws.home / ".claude/settings.json").read_text(encoding="utf-8")
+        assert "uvx skill-context@4.5.6 hook --harness claude" in settings
+
+    def test_install_refuses_an_unrecognizable_launcher(
+        self, ws: Workspace, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        result = run(ws, "install", "--command", "python -m other")
+        assert result.code == 2
+        assert "must run skill-context" in caplog.text
+
+    def test_hook_argument_errors_do_not_block(
+        self, ws: Workspace, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        result = run(ws, "hook", "--harness", "bad", capsys=capsys)
+        assert result.code == 0
+        assert "invalid choice" in result.err
+        assert run(ws, "-v", "resolve").code == 2
+
+    def test_json_handles_yaml_dates(self, ws: Workspace) -> None:
+        ws.context("home", "a.md", "name: a\nskills: s\nmetadata: {date: 2026-12-17}")
+        rows: Any = json.loads(run(ws, "list", "--json").out)
+        assert rows[0]["metadata"] == {"date": "2026-12-17"}
+        found: Any = json.loads(run(ws, "resolve", "s", "--json").out)
+        assert found[0]["metadata"] == {"date": "2026-12-17"}
+
+    def test_bad_timestamp_is_one_files_problem(self, ws: Workspace) -> None:
+        ws.context("home", "bad.md", "name: bad\nskills: s\nmetadata: {d: 2026-13-41}")
+        ws.context("home", "good.md", "name: good\nskills: s", "Good")
+        result = run(ws, "check")
+        assert result.code == 1
+        assert "not valid YAML" in result.out
+        assert "Good" in run(ws, "resolve", "s").out
+
+
+def test_main_reads_and_writes_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw_in = io.BytesIO('{"x": "日本"}'.encode())
+    raw_out = io.BytesIO()
+    stdin = io.TextIOWrapper(raw_in, encoding="cp1252")
+    stdout = io.TextIOWrapper(raw_out, encoding="cp1252")
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    monkeypatch.setattr("sys.argv", ["skill-context", "instruction"])
+    with pytest.raises(SystemExit):
+        Application.main()
+    assert stdin.encoding == "utf-8"
+    assert stdout.encoding == "utf-8"
 
 
 def test_default_base() -> None:

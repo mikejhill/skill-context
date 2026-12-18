@@ -10,15 +10,22 @@ from hypothesis import strategies as st
 
 from skill_context.exceptions import InstallError
 from skill_context.install.config import (
+    add_copilot,
     add_grouped,
-    copilot_file,
     has_own,
     load,
     save,
+    strip_copilot,
     strip_grouped,
 )
 from skill_context.install.installer import Installer
-from skill_context.install.plan import Target, config_path, is_own, registrations
+from skill_context.install.plan import (
+    Target,
+    config_path,
+    is_launcher,
+    is_own,
+    registrations,
+)
 
 BASE = "uvx skill-context@1.2.3"
 USER_HOOK = {"type": "command", "command": "echo mine"}
@@ -27,6 +34,9 @@ USER_HOOK = {"type": "command", "command": "echo mine"}
 class TestPlan:
     def test_is_own(self) -> None:
         assert is_own(f"{BASE} hook --harness claude")
+        assert is_own("python -m skill_context hook --harness codex")
+        assert is_launcher("python -m skill_context")
+        assert not is_launcher("python -m other")
         assert not is_own("echo skill-context")
         assert not is_own(None)
 
@@ -143,7 +153,7 @@ class TestConfig:
             )
 
     def test_copilot_file(self) -> None:
-        data: Any = copilot_file(registrations(Target.COPILOT, BASE))
+        data: Any = add_copilot({}, Path("c"), registrations(Target.COPILOT, BASE))
         assert data["version"] == 1
         (entry,) = data["hooks"]["postToolUse"]
         assert entry["bash"] == entry["powershell"]
@@ -152,6 +162,18 @@ class TestConfig:
         assert "matcher" not in data["hooks"]["preCompact"][0]
         assert has_own(data, Target.COPILOT)
 
+    def test_copilot_keeps_other_entries(self) -> None:
+        mine = {"type": "command", "bash": "echo mine"}
+        user: dict[str, object] = {"version": 1, "hooks": {"postToolUse": [mine]}}
+        items = registrations(Target.COPILOT, BASE)
+        once: Any = add_copilot(user, Path("c"), items)
+        assert add_copilot(once, Path("c"), items) == once
+        assert once["hooks"]["postToolUse"][0] == mine
+        assert strip_copilot(once, Path("c")) == user
+        with pytest.raises(InstallError, match="must be a list"):
+            add_copilot({"hooks": {"postToolUse": "x"}}, Path("c"), items)
+        assert strip_copilot({"hooks": {"a": "x"}}, Path("c")) == {"hooks": {"a": "x"}}
+
     def test_has_own(self) -> None:
         assert not has_own({}, Target.CLAUDE)
         assert not has_own(
@@ -159,7 +181,7 @@ class TestConfig:
         )
         added = add_grouped({}, Path("s"), registrations(Target.CODEX, BASE))
         assert has_own(added, Target.CODEX)
-        assert not has_own({"hooks": {"a": [{"bash": "echo"}]}}, Target.COPILOT)
+        assert not has_own({"hooks": {"a": [{"bash": "echo"}, "x"]}}, Target.COPILOT)
 
 
 hook_entry = st.fixed_dictionaries(
@@ -200,6 +222,17 @@ class TestInstaller:
             assert not installer.installed(target)
         assert json.loads(settings.read_text(encoding="utf-8")) == {"theme": "dark"}
         assert not (tmp_path / ".copilot/hooks/skill-context.json").exists()
+
+    def test_copilot_file_with_user_hooks_survives(self, tmp_path: Path) -> None:
+        installer = Installer(tmp_path, {})
+        path = installer.path(Target.COPILOT)
+        path.parent.mkdir(parents=True)
+        user = {"version": 1, "hooks": {"sessionStart": [{"bash": "echo hi"}]}}
+        path.write_text(json.dumps(user), encoding="utf-8")
+        installer.install(Target.COPILOT, BASE)
+        assert installer.uninstall(Target.COPILOT).action == "removed"
+        assert json.loads(path.read_text(encoding="utf-8")) == user
+        assert installer.uninstall(Target.COPILOT).action == "not installed"
 
     def test_uninstall_when_absent(self, tmp_path: Path) -> None:
         installer = Installer(tmp_path, {})

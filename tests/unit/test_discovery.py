@@ -110,6 +110,43 @@ class TestScan:
             pytest.skip("this system does not allow symbolic links")
         assert [c.name for c in discover(ws.repo, ws.home).contexts] == ["a"]
 
+    def test_project_links_cannot_leave_the_context_folder(self, ws: Workspace) -> None:
+        ws.context("other", "x/secret.md", "name: secret\nskills: s")
+        ws.context("other", "b/CONTEXT.md", "name: bundle\nskills: s")
+        ws.write("other/outside.txt", "x")
+        ws.context("repo", "own/CONTEXT.md", "name: own\nskills: s")
+        links = {
+            "repo/.agents/context/linked": ws.root / "other/.agents/context/x",
+            "repo/.agents/context/file.md": ws.root
+            / "other/.agents/context/x/secret.md",
+            "repo/.agents/context/b": ws.root / "other/.agents/context/b",
+            "repo/.agents/context/own/out.txt": ws.root / "other/outside.txt",
+            "repo/.agents/context/b2/CONTEXT.md": ws.root
+            / "other/.agents/context/b/CONTEXT.md",
+        }
+        (ws.repo / ".agents/context/b2").mkdir()
+        try:
+            for link, target in links.items():
+                (ws.root / link).symlink_to(target)
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        catalog = discover(ws.repo, ws.home)
+        assert [c.name for c in catalog.contexts] == ["own"]
+        assert catalog.contexts[0].bundled_files == ()
+        assert all(p.severity is Severity.WARNING for p in catalog.problems)
+        assert len(catalog.problems) == 4
+
+    def test_home_links_may_point_anywhere(self, ws: Workspace) -> None:
+        ws.context("other", "team.md", "name: team\nskills: s")
+        (ws.home / ".agents/context").mkdir(parents=True)
+        try:
+            (ws.home / ".agents/context/team").symlink_to(
+                ws.root / "other/.agents/context"
+            )
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        assert [c.name for c in discover(ws.repo, ws.home).contexts] == ["team"]
+
     def test_unlistable_folder_is_a_problem(
         self, ws: Workspace, monkeypatch: pytest.MonkeyPatch
     ) -> None:

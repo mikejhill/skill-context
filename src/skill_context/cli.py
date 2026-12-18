@@ -20,7 +20,7 @@ from skill_context.hooks.ledger import Ledger, cache_dir
 from skill_context.hooks.payload import Harness
 from skill_context.hooks.runner import HookRunner
 from skill_context.install.installer import Installer
-from skill_context.install.plan import Target
+from skill_context.install.plan import Target, is_launcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -148,7 +148,7 @@ def instruction_text() -> str:
     )
 
 
-def default_base(version: str = VERSION) -> str:
+def default_base(version: str) -> str:
     """How installed hooks start skill-context: a pinned `uvx` run."""
     if version == _DEV_VERSION:
         raise UsageError(
@@ -209,7 +209,9 @@ class Commands:
         )
         found = resolve(catalog, request)
         if invocation.as_json:
-            self._write(json.dumps([_describe(c) for c in found], indent=2))
+            self._write(
+                json.dumps([_describe(c) for c in found], indent=2, default=str)
+            )
         else:
             self._write(render(request.skill, found))
         return 0
@@ -267,7 +269,7 @@ class Commands:
                 {**_describe(c), "state": s}
                 for c, s in zip(catalog.contexts, states, strict=True)
             ]
-            self._write(json.dumps(rows, indent=2))
+            self._write(json.dumps(rows, indent=2, default=str))
             return 0
         for context, state in zip(catalog.contexts, states, strict=True):
             skills = ", ".join(context.skills)
@@ -281,7 +283,13 @@ class Commands:
         return 0
 
     def _install(self, invocation: Invocation) -> int:
-        base = invocation.base or default_base()
+        base = invocation.base or default_base(VERSION)
+        if not is_launcher(base):
+            raise UsageError(
+                "--command must run skill-context (for example "
+                "'uvx skill-context@1.0.0' or 'python -m skill_context'), "
+                "so its hooks can be found and removed later"
+            )
         installer = Installer(self.home, self.env)
         for target in invocation.targets:
             change = installer.install(target, base)

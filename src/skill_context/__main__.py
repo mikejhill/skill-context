@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import sys
@@ -22,7 +23,13 @@ class Application:
 
     @staticmethod
     def main() -> NoReturn:
-        """Run with the process's arguments and streams, then exit."""
+        """Run with the process's arguments and streams, then exit.
+
+        Hooks exchange UTF-8 JSON, whatever the console's code page is.
+        """
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper):
+                stream.reconfigure(encoding="utf-8", errors="replace")
         sys.exit(
             Application.run(
                 sys.argv[1:],
@@ -49,7 +56,8 @@ class Application:
             invocation = CommandLine.parse(argv, cwd)
         except AppError as err:
             sys.stderr.write(f"{err}\n")
-            return err.exit_code
+            # A stale or mistyped hook registration must not block the harness.
+            return 0 if Application.is_hook(argv) else err.exit_code
         logging.basicConfig(
             level=logging.DEBUG if invocation.verbose else logging.WARNING,
             format="skill-context: %(levelname)s: %(message)s",
@@ -69,6 +77,12 @@ class Application:
             if invocation.command == "hook":
                 return Application.hook_failed(err)
             raise
+
+    @staticmethod
+    def is_hook(argv: Sequence[str]) -> bool:
+        """Whether the first command word is `hook`."""
+        words = [arg for arg in argv if not arg.startswith("-")]
+        return bool(words) and words[0] == "hook"
 
     @staticmethod
     def hook_failed(err: BaseException) -> int:

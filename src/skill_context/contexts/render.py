@@ -22,8 +22,12 @@ def marker(skill: str) -> str:
 
 
 def fingerprint(context: ContextFile) -> str:
-    """A short hash of the body, so an edited context is injected again."""
-    return hashlib.sha256(context.body.encode("utf-8")).hexdigest()[:16]
+    """A short hash of everything rendered for the context.
+
+    A change to the body, description, location, or bundled files changes it.
+    """
+    section = _section(context, with_body=True)
+    return hashlib.sha256(section.encode("utf-8")).hexdigest()[:16]
 
 
 def _header(context: ContextFile) -> str:
@@ -55,34 +59,54 @@ def _section(context: ContextFile, *, with_body: bool) -> str:
     )
 
 
+def _compact(context: ContextFile) -> str:
+    return (
+        f"--- {context.name}\nFile: {context.path}\n\n(Omitted: over the size "
+        "limit. Read the file before you follow the skill.)"
+    )
+
+
 def _size(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
 def render(skill: str, contexts: Sequence[ContextFile], limit: int = SIZE_LIMIT) -> str:
-    """One block for the skill, farthest context first.
+    """One block for the skill, farthest context first, at most `limit` bytes.
 
-    When the block would pass `limit` bytes, bodies are kept from the nearest
-    context back while they fit; the rest show only their header, which names
-    the file to read.
+    Over the limit, sections shrink from the farthest context first: the body
+    goes, then the header shrinks to the name and file, then the section is
+    dropped and counted in a closing note. The nearest context keeps the most.
     """
     if not contexts:
         return ""
-    keep = [True] * len(contexts)
-    used = _size(marker(skill)) + sum(
-        _size(_section(c, with_body=False)) + 2 for c in contexts
-    )
-    if _size(_join(skill, contexts, keep)) > limit:
-        for index in range(len(contexts) - 1, -1, -1):
-            full = _size(_section(contexts[index], with_body=True))
-            short = _size(_section(contexts[index], with_body=False))
-            if used - short + full <= limit:
-                used += full - short
-            else:
-                keep[index] = False
-    return _join(skill, contexts, keep)
+    count = len(contexts)
+    # Level per context: 0 full, 1 header only, 2 name and file, 3 dropped.
+    levels = [0] * count
+    for target in (1, 2, 3):
+        for index in range(count):
+            if _size(_join(skill, contexts, levels)) <= limit:
+                return _join(skill, contexts, levels)
+            levels[index] = target
+    return _truncate(_join(skill, contexts, levels), limit)
 
 
-def _join(skill: str, contexts: Sequence[ContextFile], keep: Sequence[bool]) -> str:
-    sections = [_section(c, with_body=k) for c, k in zip(contexts, keep, strict=True)]
+def _join(skill: str, contexts: Sequence[ContextFile], levels: Sequence[int]) -> str:
+    sections: list[str] = []
+    for context, level in zip(contexts, levels, strict=True):
+        if level == 0:
+            sections.append(_section(context, with_body=True))
+        elif level == 1:
+            sections.append(_section(context, with_body=False))
+        elif level == 2:  # noqa: PLR2004 - the compact level
+            sections.append(_compact(context))
+    dropped = levels.count(3)
+    if dropped:
+        sections.append(
+            f"({dropped} more contexts omitted over the size limit; run "
+            f"`skill-context resolve {skill}` to see them.)"
+        )
     return "\n\n".join([marker(skill), *sections])
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")

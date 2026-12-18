@@ -21,11 +21,15 @@ class ContextRoot:
             Relative `workspaces` patterns resolve against it.
         rank: 0 for the farthest root (home); larger is nearer the working
             directory. A nearer context wins over a farther one.
+        confined: Links may not lead outside the root. True for project
+            roots, so a repository cannot pull in files from elsewhere;
+            False for the home root, whose links the user made.
     """
 
     path: Path
     anchor: Path
     rank: int
+    confined: bool = True
 
 
 @dataclass(frozen=True, slots=True)

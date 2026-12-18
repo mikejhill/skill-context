@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from skill_context.install.config import (
+    add_copilot,
     add_grouped,
-    copilot_file,
     has_own,
     load,
     save,
+    strip_copilot,
     strip_grouped,
 )
 from skill_context.install.plan import Target, config_path, registrations
@@ -44,24 +45,27 @@ class Installer:
         """Register the hooks, replacing any earlier skill-context entries."""
         path = self.path(target)
         items = registrations(target, base)
-        if target is Target.COPILOT:
-            save(path, copilot_file(items))
-        else:
-            save(path, add_grouped(load(path), path, items))
+        add = add_copilot if target is Target.COPILOT else add_grouped
+        save(path, add(load(path), path, items))
         return Change(target, path, "installed")
 
     def uninstall(self, target: Target) -> Change:
-        """Remove skill-context's hooks and nothing else."""
+        """Remove skill-context's hooks and nothing else.
+
+        A Copilot hooks file left with no hooks is deleted.
+        """
         path = self.path(target)
         if not path.exists():
             return Change(target, path, "not installed")
-        if target is Target.COPILOT:
-            path.unlink()
-            return Change(target, path, "removed")
         data = load(path)
         if not has_own(data, target):
             return Change(target, path, "not installed")
-        save(path, strip_grouped(data, path))
+        strip = strip_copilot if target is Target.COPILOT else strip_grouped
+        remaining = strip(data, path)
+        if target is Target.COPILOT and set(remaining) <= {"version"}:
+            path.unlink()
+        else:
+            save(path, remaining)
         return Change(target, path, "removed")
 
     def installed(self, target: Target) -> bool:

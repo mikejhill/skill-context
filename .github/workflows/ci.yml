@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # edited: a retitled pull request gets its title checked again
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   merge_group:
@@ -267,16 +269,18 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, markdown, typecheck, test, build, audit, workflows]
+    needs: [lint, markdown, typecheck, test, build, audit, workflows, pr-title, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every job to succeed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+        # pr-title and dependency-review run only for pull requests; elsewhere
+        # they are skipped, which counts as passing.
         run: |
           for result in $RESULTS; do
-            if [ "$result" != "success" ]; then
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "A required job finished with: $result"
               exit 1
             fi

@@ -13,7 +13,13 @@ from skill_context.contexts.frontmatter import (
     declares_context,
     split,
 )
-from skill_context.contexts.model import Catalog, ContextFile, ContextRoot, Problem
+from skill_context.contexts.model import (
+    Catalog,
+    ContextFile,
+    ContextRoot,
+    Problem,
+    Severity,
+)
 from skill_context.exceptions import ContextFileError
 
 if TYPE_CHECKING:
@@ -55,7 +61,12 @@ def find_roots(cwd: Path, home: Path) -> tuple[ContextRoot, ...]:
     for anchor in anchors:
         path = anchor / CONTEXT_DIR
         if path.is_dir():
-            roots.append(ContextRoot(path=path, anchor=anchor, rank=len(roots)))
+            confined = _key(anchor) != _key(home)
+            roots.append(
+                ContextRoot(
+                    path=path, anchor=anchor, rank=len(roots), confined=confined
+                )
+            )
     return tuple(roots)
 
 
@@ -67,6 +78,25 @@ class Scanner:
         self._contexts: list[ContextFile] = []
         self._problems: list[Problem] = []
         self._visited: set[str] = set()
+        self._boundary = root.path.resolve() if root.confined else None
+
+    def _inside(self, path: Path) -> bool:
+        """Whether `path` resolves inside the root, when the root is confined."""
+        if self._boundary is None:
+            return True
+        return path.resolve().is_relative_to(self._boundary)
+
+    def _outside(self, path: Path) -> bool:
+        if self._inside(path):
+            return False
+        self._problems.append(
+            Problem(
+                path,
+                "links outside the project's context folder; ignored",
+                Severity.WARNING,
+            )
+        )
+        return True
 
     def scan(self) -> tuple[list[ContextFile], list[Problem]]:
         """Walk the root; a folder with `CONTEXT.md` is a bundle and ends the walk."""
@@ -75,7 +105,7 @@ class Scanner:
 
     def _walk(self, folder: Path, depth: int) -> None:
         real = _key(folder.resolve())
-        if real in self._visited or depth > MAX_DEPTH:
+        if real in self._visited or depth > MAX_DEPTH or self._outside(folder):
             return
         self._visited.add(real)
         if depth > 0 and (folder / BUNDLE_ENTRY).is_file():
@@ -91,7 +121,11 @@ class Scanner:
                 continue
             if entry.is_dir():
                 self._walk(entry, depth + 1)
-            elif entry.suffix.lower() == ".md" and entry.is_file():
+            elif (
+                entry.suffix.lower() == ".md"
+                and entry.is_file()
+                and not self._outside(entry)
+            ):
                 self._read_single(entry)
 
     def _read_single(self, path: Path) -> None:
@@ -102,13 +136,15 @@ class Scanner:
 
     def _read_bundle(self, folder: Path) -> None:
         path = folder / BUNDLE_ENTRY
+        if self._outside(path):
+            return
         document = self._load(path)
         if document is None:
             return
         if document.frontmatter is None:
             self._problems.append(Problem(path, "bundle entry has no frontmatter"))
             return
-        bundled = _bundled_files(folder)
+        bundled = tuple(f for f in _bundled_files(folder) if self._inside(folder / f))
         self._add(ContextBuilder(path, self._root).build(document, bundled))
 
     def _load(self, path: Path) -> Document | None:

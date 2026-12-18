@@ -59,21 +59,24 @@ class HookRunner:
         self, harness: Harness, hook: HookEvent, skills: tuple[str, ...]
     ) -> str:
         catalog = discover(hook.cwd, self.home)
-        seen = set() if hook.session_id is None else self.ledger.seen(hook.session_id)
-        blocks: list[str] = []
-        injected: list[str] = []
+        found: list[tuple[str, list[ContextFile]]] = []
+        wanted: dict[str, str] = {}
         for skill in skills:
             request = Request(
                 skill=skill, cwd=hook.cwd, home=self.home, harness=harness.value
             )
-            fresh: list[ContextFile] = []
-            for context in resolve(catalog, request):
-                key = f"{skill}\0{context.name}\0{fingerprint(context)}"
-                if key not in seen:
-                    fresh.append(context)
-                    injected.append(key)
-            if fresh:
-                blocks.append(render(skill, fresh))
-        if hook.session_id is not None and injected:
-            self.ledger.record(hook.session_id, injected)
+            contexts = resolve(catalog, request)
+            found.append((skill, contexts))
+            for context in contexts:
+                wanted[f"{skill}\0{context.name}"] = fingerprint(context)
+        fresh = (
+            set(wanted)
+            if hook.session_id is None
+            else self.ledger.claim(hook.session_id, wanted)
+        )
+        blocks = [
+            render(skill, chosen)
+            for skill, contexts in found
+            if (chosen := [c for c in contexts if f"{skill}\0{c.name}" in fresh])
+        ]
         return "\n\n".join(blocks)

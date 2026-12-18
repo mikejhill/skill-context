@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 TIMEOUT_SECONDS = 30
-OWN_MARKER = "skill-context"
+OWN_MARKERS = ("skill-context", "skill_context")
 HOOK_VERB = " hook --harness "
 
 
@@ -36,7 +36,16 @@ class Registration:
 
 def is_own(command: object) -> bool:
     """Whether a configured hook command is one skill-context installed."""
-    return isinstance(command, str) and OWN_MARKER in command and HOOK_VERB in command
+    return (
+        isinstance(command, str)
+        and HOOK_VERB in command
+        and any(marker in command for marker in OWN_MARKERS)
+    )
+
+
+def is_launcher(base: str) -> bool:
+    """Whether a launcher names skill-context, so its hooks can be found again."""
+    return any(marker in base for marker in OWN_MARKERS)
 
 
 def registrations(target: Target, base: str) -> tuple[Registration, ...]:

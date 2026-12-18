@@ -114,9 +114,37 @@ def add_grouped(
     return result
 
 
-def copilot_file(items: tuple[Registration, ...]) -> JsonObject:
-    """A Copilot CLI hooks file (version 1) that holds only skill-context's hooks."""
-    hooks: dict[str, list[JsonObject]] = {}
+def _is_own_copilot(entry: object) -> bool:
+    return isinstance(entry, dict) and any(
+        is_own(entry.get(key)) for key in ("bash", "powershell", "command")
+    )
+
+
+def strip_copilot(data: JsonObject, path: Path) -> JsonObject:
+    """Remove skill-context entries from a Copilot hooks file, keeping the rest."""
+    result = copy.deepcopy(data)
+    hooks = _hooks(result, path)
+    for event in list(hooks):
+        entries = hooks[event]
+        if not isinstance(entries, list):
+            continue
+        kept = [entry for entry in entries if not _is_own_copilot(entry)]
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    if not hooks:
+        del result["hooks"]
+    return result
+
+
+def add_copilot(
+    data: JsonObject, path: Path, items: tuple[Registration, ...]
+) -> JsonObject:
+    """Add Copilot CLI (version 1) hook entries after removing earlier ones."""
+    result = strip_copilot(data, path)
+    result.setdefault("version", 1)
+    hooks = _hooks(result, path)
     for item in items:
         entry: JsonObject = {
             "type": "command",
@@ -126,8 +154,11 @@ def copilot_file(items: tuple[Registration, ...]) -> JsonObject:
         }
         if item.matcher is not None:
             entry["matcher"] = item.matcher
-        hooks.setdefault(item.event, []).append(entry)
-    return {"version": 1, "hooks": hooks}
+        entries = hooks.setdefault(item.event, [])
+        if not isinstance(entries, list):
+            raise InstallError(f"hooks.{item.event} in {path} must be a list")
+        entries.append(entry)
+    return result
 
 
 def has_own(data: Mapping[str, object], target: Target) -> bool:
@@ -139,12 +170,10 @@ def has_own(data: Mapping[str, object], target: Target) -> bool:
         if not isinstance(groups, list):
             continue
         for group in groups:
-            if not isinstance(group, dict):
-                continue
             if target is Target.COPILOT:
-                own = is_own(group.get("bash"))
+                own = _is_own_copilot(group)
             else:
-                inner = group.get("hooks")
+                inner = group.get("hooks") if isinstance(group, dict) else None
                 own = isinstance(inner, list) and any(_is_own_entry(h) for h in inner)
             if own:
                 return True

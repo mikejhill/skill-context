@@ -74,7 +74,30 @@ def test_under_the_limit_keeps_every_body() -> None:
     assert "Body omitted" not in text
 
 
-def test_fingerprint_follows_the_body() -> None:
-    assert fingerprint(context("a", "x")) == fingerprint(context("b", "x"))
+def test_fingerprint_follows_what_is_rendered() -> None:
+    assert fingerprint(context("a", "x")) == fingerprint(context("a", "x"))
     assert fingerprint(context("a", "x")) != fingerprint(context("a", "y"))
+    assert fingerprint(context("a")) != fingerprint(context("a", description="d"))
     assert len(fingerprint(context("a"))) == 16
+
+
+def test_oversized_headers_shrink_then_drop() -> None:
+    contexts = [context(f"c{i}", "B" * 50, description="D" * 2000) for i in range(6)]
+    text = render("s", contexts, limit=4000)
+    assert len(text.encode()) <= 4000
+    assert text.startswith(marker("s"))
+    assert "D" * 2000 in text  # the nearest keeps its full header
+    assert "--- c0\nFile:" in text  # a farther one shrinks to name and file
+
+
+def test_too_many_contexts_are_counted() -> None:
+    contexts = [context(f"c{i:03}", "B") for i in range(400)]
+    text = render("s", contexts, limit=2000)
+    assert len(text.encode()) <= 2000
+    assert "more contexts omitted over the size limit" in text
+    assert "skill-context resolve s" in text
+
+
+def test_absurd_limit_truncates() -> None:
+    text = render("s", [context("a", "é" * 100)], limit=10)
+    assert len(text.encode()) <= 10

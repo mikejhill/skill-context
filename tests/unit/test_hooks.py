@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from skill_context.hooks.installed import is_installed, skill_folders
-from skill_context.hooks.ledger import STALE_AFTER_SECONDS, Ledger, cache_dir
+from skill_context.hooks.ledger import (
+    LOCK_STALE_SECONDS,
+    STALE_AFTER_SECONDS,
+    Ledger,
+    cache_dir,
+)
 from skill_context.hooks.output import hook_output
 from skill_context.hooks.payload import Harness
 from skill_context.hooks.runner import HookRunner
@@ -37,37 +42,59 @@ class TestInstalled:
 
 
 class TestLedger:
-    def test_records_resets_and_isolates_sessions(self, tmp_path: Path) -> None:
+    def test_claims_changes_resets_and_isolates_sessions(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path / "c")
-        assert ledger.seen("s") == set()
-        ledger.record("s", ["a"])
-        ledger.record("s", ["b"])
-        assert ledger.seen("s") == {"a", "b"}
-        assert ledger.seen("other") == set()
+        assert ledger.recorded("s") == {}
+        assert ledger.claim("s", {"a": "1"}) == {"a"}
+        assert ledger.claim("s", {"a": "1", "b": "1"}) == {"b"}
+        assert ledger.claim("s", {"a": "2"}) == {"a"}
+        assert ledger.claim("s", {"a": "1"}) == {"a"}
+        assert ledger.recorded("s") == {"a": "1", "b": "1"}
+        assert ledger.recorded("other") == {}
         ledger.reset("s")
-        assert ledger.seen("s") == set()
+        assert ledger.recorded("s") == {}
         ledger.reset("never")
 
     def test_corrupt_records_count_as_empty(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path)
-        ledger.record("s", ["a"])
+        ledger.claim("s", {"a": "1"})
         (record,) = tmp_path.glob("*.json")
         record.write_text("{bad", encoding="utf-8")
-        assert ledger.seen("s") == set()
-        record.write_text('{"a": 1}', encoding="utf-8")
-        assert ledger.seen("s") == set()
-        record.write_text('["a", 1]', encoding="utf-8")
-        assert ledger.seen("s") == {"a"}
+        assert ledger.recorded("s") == {}
+        record.write_text("[1]", encoding="utf-8")
+        assert ledger.recorded("s") == {}
+        record.write_text('{"a": 1, "b": "x"}', encoding="utf-8")
+        assert ledger.recorded("s") == {"b": "x"}
 
-    def test_prunes_stale_records(self, tmp_path: Path) -> None:
+    def test_prunes_only_its_own_stale_records(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path)
-        ledger.record("old", ["a"])
-        (old,) = tmp_path.glob("*.json")
+        ledger.claim("old", {"a": "1"})
+        (old,) = tmp_path.glob("sc-*.json")
+        foreign = tmp_path / "settings.json"
+        foreign.write_text("{}", encoding="utf-8")
         stale = time.time() - STALE_AFTER_SECONDS - 10
-        os.utime(old, (stale, stale))
-        ledger.record("new", ["b"])
+        for path in (old, foreign):
+            os.utime(path, (stale, stale))
+        ledger.claim("new", {"b": "1"})
         assert not old.exists()
-        assert ledger.seen("new") == {"b"}
+        assert foreign.exists()
+
+    def test_waits_for_and_breaks_stale_locks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ledger = Ledger(tmp_path)
+        ledger.claim("s", {"a": "1"})
+        (record,) = tmp_path.glob("sc-*.json")
+        lock = record.with_suffix(".lock")
+        lock.mkdir()
+        stale = time.time() - LOCK_STALE_SECONDS - 5
+        os.utime(lock, (stale, stale))
+        assert ledger.claim("s", {"a": "2"}) == {"a"}
+        assert not lock.exists()
+        lock.mkdir()
+        monkeypatch.setattr("skill_context.hooks.ledger.LOCK_WAIT_SECONDS", 0.05)
+        with pytest.raises(TimeoutError, match="locked"):
+            ledger.claim("s", {"a": "3"})
 
     def test_failed_write_leaves_no_temp_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -79,7 +106,7 @@ class TestLedger:
 
         monkeypatch.setattr(Path, "replace", fail)
         with pytest.raises(OSError, match="disk full"):
-            ledger.record("s", ["a"])
+            ledger.claim("s", {"a": "1"})
         assert list(tmp_path.iterdir()) == []
 
     def test_cache_dir(self, tmp_path: Path) -> None:
@@ -138,6 +165,15 @@ class TestRunner:
         )
         other = runner.run(Harness.CLAUDE, claude_skill("java-b", ws.repo), ws.repo)
         assert "Skill context for java-b" in self.context_of(other)
+
+    def test_switching_back_to_an_earlier_version_injects_it(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        path = ws.context("home", "j.md", "name: j\nskills: s", "v1")
+        for body in ("v1", "v2", "v1"):
+            path.write_text(f"---\nname: j\nskills: s\n---\n{body}", encoding="utf-8")
+            out = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+            assert body in self.context_of(out)
 
     def test_edited_context_is_injected_again(
         self, ws: Workspace, runner: HookRunner

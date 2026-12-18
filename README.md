@@ -26,7 +26,8 @@ uvx skill-context@<version> install
 
 Hooks run `uvx skill-context@<version> hook ...`, so the version is pinned and
 nothing is installed globally. `--harness claude,codex` limits the harnesses;
-`--command` changes how hooks start the tool. `uninstall` removes only
+`--command` changes how hooks start the tool (it must name `skill-context` or
+`skill_context`, so the hooks can be found again). `uninstall` removes only
 skill-context's entries. Codex asks you to review new hooks with `/hooks`
 before they run.
 
@@ -48,6 +49,10 @@ Context lives in `.agents/context/` folders:
 Nearer folders win: contexts are injected farthest first, and a nearer context
 with the same `name` replaces a farther one (including turning it off with
 `enabled: false`).
+
+Links in a repository's context folders must stay inside that folder; links
+that lead elsewhere are ignored with a warning, so a repository cannot pull in
+files from another one. Links in `~/.agents/context/` may point anywhere.
 
 A context is either:
 
@@ -96,10 +101,10 @@ Bundled files: references/modules.md
 The root package is `com.acme`. ...
 ```
 
-Each context is injected once per session; an edited context is injected
+Each context is injected once per session; a changed context is injected
 again, and compaction or `/clear` resets the record. A block is capped at
-8 KB: past that, bodies of the farthest contexts are replaced by a note to read
-the file.
+8 KB: past that, the farthest contexts shrink first, to a header, then to
+their name and file, then to a count of omitted contexts.
 
 ## Commands
 
