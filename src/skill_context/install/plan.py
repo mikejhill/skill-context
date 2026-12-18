@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -13,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 TIMEOUT_SECONDS = 30
-OWN_MARKERS = ("skill-context", "skill_context")
 HOOK_VERB = " hook --harness "
 
 
@@ -34,18 +34,27 @@ class Registration:
     matcher: str | None = None
 
 
+_LAUNCHER = re.compile(
+    r"""(?:^|[\s"'/\\])(?:skill-context(?:@[^\s"']+)?|skill_context)"""
+    r"""(?:\.exe)?(?=$|[\s"'])"""
+)
+_OWN_HOOK = re.compile(
+    _LAUNCHER.pattern + r""".*\shook --harness (?:claude|codex|copilot)(?:\s|$)"""
+)
+
+
 def is_own(command: object) -> bool:
-    """Whether a configured hook command is one skill-context installed."""
-    return (
-        isinstance(command, str)
-        and HOOK_VERB in command
-        and any(marker in command for marker in OWN_MARKERS)
-    )
+    """Whether a configured hook command is one skill-context installed.
+
+    The launcher must name `skill-context` (optionally `@version`) or the
+    `skill_context` module as a whole word, followed by `hook --harness`.
+    """
+    return isinstance(command, str) and _OWN_HOOK.search(command) is not None
 
 
 def is_launcher(base: str) -> bool:
     """Whether a launcher names skill-context, so its hooks can be found again."""
-    return any(marker in base for marker in OWN_MARKERS)
+    return _LAUNCHER.search(base) is not None
 
 
 def registrations(target: Target, base: str) -> tuple[Registration, ...]:

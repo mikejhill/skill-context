@@ -13,6 +13,11 @@ from skill_context.contexts.render import (
     render,
 )
 
+
+def draw(skill: str, contexts: list[ContextFile], limit: int = 8192) -> str:
+    return render(skill, contexts, limit).text
+
+
 ROOT = ContextRoot(path=Path("/h/.agents/context"), anchor=Path("/h"), rank=0)
 
 
@@ -28,11 +33,11 @@ def context(name: str, body: str = "Body", **fields: Any) -> ContextFile:  # noq
 
 
 def test_nothing_renders_empty() -> None:
-    assert render("s", []) == ""
+    assert draw("s", []) == ""
 
 
 def test_marker_and_sections() -> None:
-    text = render(
+    text = draw(
         "s",
         [
             context("a", "\nFirst\n", description="Alpha", bundled_files=("r/x.md",)),
@@ -54,7 +59,7 @@ def test_marker_and_sections() -> None:
 
 def test_long_file_lists_are_shortened() -> None:
     files = tuple(f"f{i}.md" for i in range(MAX_LISTED_FILES + 3))
-    text = render("s", [context("a", bundled_files=files)])
+    text = draw("s", [context("a", bundled_files=files)])
     assert "and 3 more" in text
     assert f"f{MAX_LISTED_FILES}.md" not in text
 
@@ -62,7 +67,7 @@ def test_long_file_lists_are_shortened() -> None:
 def test_over_the_limit_keeps_the_nearest_bodies() -> None:
     far = context("far", "F" * 3000)
     near = context("near", "N" * 3000)
-    text = render("s", [far, near], limit=4000)
+    text = draw("s", [far, near], limit=4000)
     assert "N" * 3000 in text
     assert "F" * 3000 not in text
     assert "Body omitted" in text
@@ -70,7 +75,7 @@ def test_over_the_limit_keeps_the_nearest_bodies() -> None:
 
 
 def test_under_the_limit_keeps_every_body() -> None:
-    text = render("s", [context("a", "A" * 100), context("b", "B" * 100)], limit=4000)
+    text = draw("s", [context("a", "A" * 100), context("b", "B" * 100)], limit=4000)
     assert "Body omitted" not in text
 
 
@@ -83,21 +88,50 @@ def test_fingerprint_follows_what_is_rendered() -> None:
 
 def test_oversized_headers_shrink_then_drop() -> None:
     contexts = [context(f"c{i}", "B" * 50, description="D" * 2000) for i in range(6)]
-    text = render("s", contexts, limit=4000)
+    text = draw("s", contexts, limit=4000)
     assert len(text.encode()) <= 4000
     assert text.startswith(marker("s"))
     assert "D" * 2000 in text  # the nearest keeps its full header
-    assert "--- c0\nFile:" in text  # a farther one shrinks to name and file
+    assert "--- c0" not in text  # the farthest went first
+    assert "more contexts omitted" in text
 
 
 def test_too_many_contexts_are_counted() -> None:
     contexts = [context(f"c{i:03}", "B") for i in range(400)]
-    text = render("s", contexts, limit=2000)
+    text = draw("s", contexts, limit=2000)
     assert len(text.encode()) <= 2000
     assert "more contexts omitted over the size limit" in text
-    assert "skill-context resolve s" in text
+    assert "resolve s --json" in text
 
 
 def test_absurd_limit_truncates() -> None:
-    text = render("s", [context("a", "é" * 100)], limit=10)
+    text = draw("s", [context("a", "é" * 100)], limit=10)
     assert len(text.encode()) <= 10
+
+
+def test_farther_sections_shrink_fully_before_nearer_bodies() -> None:
+    far = context(
+        "far", "F" * 10, bundled_files=tuple(f"ref/f{i:02}.md" for i in range(50))
+    )
+    near = context("near", "N" * 3000)
+    out = render("s", [far, near], limit=3400)
+    assert "N" * 3000 in out.text
+    assert "--- far\nFile:" in out.text
+    assert out.included == (far, near)
+
+
+def test_dropped_contexts_are_not_included() -> None:
+    contexts = [context(f"c{i:03}", "B") for i in range(100)]
+    out = render("s", contexts, limit=1500, harness="codex")
+    assert 0 < len(out.included) < 100
+    assert out.included == tuple(contexts[-len(out.included) :])
+    assert "--harness codex --json" in out.text
+
+
+def test_many_contexts_render_quickly() -> None:
+    import time
+
+    contexts = [context(f"c{i:04}", "B" * 40) for i in range(2000)]
+    start = time.perf_counter()
+    render("s", contexts)
+    assert time.perf_counter() - start < 2

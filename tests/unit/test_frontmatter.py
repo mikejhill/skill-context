@@ -129,6 +129,20 @@ class TestBuilder:
             for p in parsed.problems
         )
 
+    def test_metadata_becomes_json_compatible(self) -> None:
+        parsed = build(
+            "---\nname: a\nskills: b\nmetadata:\n  info: {2026-12-01: todo}\n"
+            "  at: 2026-12-01T10:00:00\n  tags: [x, 1, null]\n"
+            "  odd: !!binary aGk=\n---\n"
+        )
+        assert parsed.context is not None
+        assert parsed.context.metadata == {
+            "info": {"2026-12-01": "todo"},
+            "at": "2026-12-01T10:00:00",
+            "tags": ["x", 1, None],
+            "odd": "b'hi'",
+        }
+
     def test_null_optional_fields_are_unset(self) -> None:
         context = build(
             "---\nname: a\nskills: b\nharnesses:\ndescription:\nmetadata:\n---\n"

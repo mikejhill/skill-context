@@ -11,7 +11,6 @@ from skill_context.contexts.model import ContextFile, ContextRoot, Severity
 from skill_context.contexts.resolve import (
     Request,
     effective,
-    expand_home,
     matches_harness,
     matches_skill,
     matches_workspace,
@@ -81,12 +80,18 @@ class TestWorkspace:
         ctx = context(workspaces=("work/acme",))
         assert matches_workspace(ctx, HOME / "work/acme", HOME)
 
-    def test_expand_home(self) -> None:
-        assert expand_home("~", HOME) == HOME
-        assert expand_home("~/a", HOME) == HOME / "a"
-        assert expand_home("~\\a", HOME) == HOME / "a"
-        assert expand_home("/a", HOME) == Path("/a")
-        assert expand_home("~other/a", HOME) == Path("~other/a")
+    def test_bare_home_and_literal_anchors(self) -> None:
+        assert matches_workspace(context(workspaces=("~",)), HOME, HOME)
+        assert not matches_workspace(context(workspaces=("~",)), Path("/x"), HOME)
+        odd = Path("/srv/app[dev]")
+        root = ContextRoot(path=odd / ".agents/context", anchor=odd, rank=1)
+        ctx = context(workspaces=("lib",), root=root)
+        assert matches_workspace(ctx, odd / "lib", HOME)
+        assert not matches_workspace(ctx, odd, HOME)
+        assert matches_workspace(context(workspaces=(".",), root=root), odd / "x", HOME)
+        assert not matches_workspace(
+            context(workspaces=("~/a",)), Path("/elsewhere/a"), HOME
+        )
 
 
 class TestEffective:

@@ -50,11 +50,28 @@ _SKILL_FILE = re.compile(
     r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?![\w.])""",
     re.IGNORECASE,
 )
-_READER = re.compile(
-    r"(?:^|[\s;&|(`])(?:cat|type|get-content|gc|sed|head|tail|less|more|bat|nl|awk)"
-    r"(?:\.exe)?(?=\s)",
+_READERS = frozenset(
+    {
+        "cat",
+        "type",
+        "get-content",
+        "gc",
+        "sed",
+        "head",
+        "tail",
+        "less",
+        "more",
+        "bat",
+        "nl",
+        "awk",
+    }
+)
+_SHELL = re.compile(
+    r"""^(?:\S*[/\\])?(?:bash|sh|zsh|pwsh|powershell|cmd)(?:\.exe)?"""
+    r"""(?:\s+[-/]\w+)*\s+""",
     re.IGNORECASE,
 )
+_SEGMENTS = re.compile(r"&&|\|\||[;|\n]")
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 _DOLLAR_MENTION = re.compile(rf"(?<![\w$])\$({_NAME})")
 _SLASH_COMMAND = re.compile(rf"^\s*/((?:{_NAME}:)?{_NAME})(?=\s|$)")
@@ -86,14 +103,22 @@ def _unique(items: list[str]) -> tuple[str, ...]:
 
 
 def skills_in_command(command: str) -> tuple[str, ...]:
-    """Skill names whose `skills/<name>/SKILL.md` a shell command reads.
+    """Skill names whose `skills/<name>/SKILL.md` a shell command prints.
 
-    Only commands that print file contents count, so listing, staging, or
-    diffing a skill file does not.
+    Only paths in a command segment that starts with a file reader count, so
+    listing, staging, or diffing a skill file does not.
     """
-    if not _READER.search(command):
-        return ()
-    return _unique(_SKILL_FILE.findall(command))
+    found: list[str] = []
+    for segment in _SEGMENTS.split(_SHELL.sub("", command.strip(), count=1)):
+        words = segment.strip().strip("\"'").lstrip("&").split(maxsplit=1)
+        if len(words) == 2 and _reader(words[0]):  # noqa: PLR2004 - reader and args
+            found.extend(_SKILL_FILE.findall(words[1]))
+    return _unique(found)
+
+
+def _reader(word: str) -> bool:
+    name = word.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    return name.removesuffix(".exe") in _READERS
 
 
 def _claude(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:

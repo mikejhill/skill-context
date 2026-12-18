@@ -36,7 +36,12 @@ class TestPlan:
         assert is_own(f"{BASE} hook --harness claude")
         assert is_own("python -m skill_context hook --harness codex")
         assert is_launcher("python -m skill_context")
+        assert is_launcher('"C:/tools/skill-context.exe"')
         assert not is_launcher("python -m other")
+        assert not is_own("my-skill-context-logger hook --harness claude")
+        assert not is_own("skill-context-extra hook --harness claude")
+        assert not is_own("skill-context hook --harness vim")
+        assert is_own("/opt/bin/skill-context hook --harness copilot --event x")
         assert not is_own("echo skill-context")
         assert not is_own(None)
 
@@ -92,6 +97,19 @@ class TestConfig:
     def test_load_unreadable(self, tmp_path: Path) -> None:
         with pytest.raises(InstallError, match="cannot read"):
             load(tmp_path)
+
+    def test_save_writes_through_a_symlink(self, tmp_path: Path) -> None:
+        real = tmp_path / "dotfiles" / "settings.json"
+        real.parent.mkdir()
+        real.write_text("{}", encoding="utf-8")
+        link = tmp_path / "settings.json"
+        try:
+            link.symlink_to(real)
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        save(link, {"a": 1})
+        assert link.is_symlink()
+        assert json.loads(real.read_text(encoding="utf-8")) == {"a": 1}
 
     def test_save_failure_cleans_up(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

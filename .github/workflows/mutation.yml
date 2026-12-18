@@ -73,12 +73,15 @@ jobs:
         if: always()
         run: |
           mkdir -p mutants
-          uv run --group mutation mutmut results --all true > mutants/results.txt || true
           set +e
+          uv run --group mutation mutmut results --all true > mutants/results.txt
+          extracted=$?
           uv run python scripts/mutation_report.py mutants/results.txt \
             --summary mutation-summary.md --json mutation-score.json
           code=$?
           set -e
+          # A partial results file must never be scored as a pass.
+          if [ "$extracted" -ne 0 ]; then code=2; fi
           cat mutation-summary.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$RUN_OUTCOME" != "success" ]; then code=2; fi
           case $code in

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from skill_context.contexts.discovery import env_folder
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
 STALE_AFTER_SECONDS = 14 * 24 * 3600
 LOCK_WAIT_SECONDS = 2.0
@@ -65,23 +65,22 @@ class Ledger:
             return {}
         return {str(k): v for k, v in data.items() if isinstance(v, str)}
 
-    def claim(self, session_id: str, wanted: Mapping[str, str]) -> set[str]:
-        """Record `wanted` and return the keys whose fingerprint changed.
+    def update(
+        self, session_id: str, choose: Callable[[Mapping[str, str]], Mapping[str, str]]
+    ) -> None:
+        """Let `choose` see the record and return the entries it delivered.
 
-        The read, comparison, and write happen under a per-session lock, so
-        hooks running at once for one session never inject a context twice.
+        The read, the choice, and the write happen under a per-session lock,
+        so hooks running at once for one session never inject a context twice.
         """
         self._folder.mkdir(parents=True, exist_ok=True)
         with self._lock(session_id):
             current = self.recorded(session_id)
-            changed = {
-                key for key, value in wanted.items() if current.get(key) != value
-            }
-            if changed:
-                self._write(session_id, {**current, **wanted})
-        if changed:
+            delivered = choose(current)
+            if delivered:
+                self._write(session_id, {**current, **delivered})
+        if delivered:
             self._prune()
-        return changed
 
     def reset(self, session_id: str) -> None:
         """Forget the session's injections, after the conversation lost them."""

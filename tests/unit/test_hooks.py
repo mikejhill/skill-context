@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -41,14 +42,26 @@ class TestInstalled:
         assert not is_installed(name, skill_folders(ws.repo, ws.home, {}))
 
 
+def claim(ledger: Ledger, session: str, wanted: dict[str, str]) -> set[str]:
+    """Record `wanted`; return the keys whose value changed."""
+    changed: set[str] = set()
+
+    def choose(recorded: Mapping[str, str]) -> dict[str, str]:
+        changed.update(k for k, v in wanted.items() if recorded.get(k) != v)
+        return {k: wanted[k] for k in changed}
+
+    ledger.update(session, choose)
+    return changed
+
+
 class TestLedger:
     def test_claims_changes_resets_and_isolates_sessions(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path / "c")
         assert ledger.recorded("s") == {}
-        assert ledger.claim("s", {"a": "1"}) == {"a"}
-        assert ledger.claim("s", {"a": "1", "b": "1"}) == {"b"}
-        assert ledger.claim("s", {"a": "2"}) == {"a"}
-        assert ledger.claim("s", {"a": "1"}) == {"a"}
+        assert claim(ledger, "s", {"a": "1"}) == {"a"}
+        assert claim(ledger, "s", {"a": "1", "b": "1"}) == {"b"}
+        assert claim(ledger, "s", {"a": "2"}) == {"a"}
+        assert claim(ledger, "s", {"a": "1"}) == {"a"}
         assert ledger.recorded("s") == {"a": "1", "b": "1"}
         assert ledger.recorded("other") == {}
         ledger.reset("s")
@@ -57,7 +70,7 @@ class TestLedger:
 
     def test_corrupt_records_count_as_empty(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path)
-        ledger.claim("s", {"a": "1"})
+        claim(ledger, "s", {"a": "1"})
         (record,) = tmp_path.glob("*.json")
         record.write_text("{bad", encoding="utf-8")
         assert ledger.recorded("s") == {}
@@ -68,14 +81,14 @@ class TestLedger:
 
     def test_prunes_only_its_own_stale_records(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path)
-        ledger.claim("old", {"a": "1"})
+        claim(ledger, "old", {"a": "1"})
         (old,) = tmp_path.glob("sc-*.json")
         foreign = tmp_path / "settings.json"
         foreign.write_text("{}", encoding="utf-8")
         stale = time.time() - STALE_AFTER_SECONDS - 10
         for path in (old, foreign):
             os.utime(path, (stale, stale))
-        ledger.claim("new", {"b": "1"})
+        claim(ledger, "new", {"b": "1"})
         assert not old.exists()
         assert foreign.exists()
 
@@ -83,18 +96,18 @@ class TestLedger:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ledger = Ledger(tmp_path)
-        ledger.claim("s", {"a": "1"})
+        claim(ledger, "s", {"a": "1"})
         (record,) = tmp_path.glob("sc-*.json")
         lock = record.with_suffix(".lock")
         lock.mkdir()
         stale = time.time() - LOCK_STALE_SECONDS - 5
         os.utime(lock, (stale, stale))
-        assert ledger.claim("s", {"a": "2"}) == {"a"}
+        assert claim(ledger, "s", {"a": "2"}) == {"a"}
         assert not lock.exists()
         lock.mkdir()
         monkeypatch.setattr("skill_context.hooks.ledger.LOCK_WAIT_SECONDS", 0.05)
         with pytest.raises(TimeoutError, match="locked"):
-            ledger.claim("s", {"a": "3"})
+            claim(ledger, "s", {"a": "3"})
 
     def test_failed_write_leaves_no_temp_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -106,7 +119,7 @@ class TestLedger:
 
         monkeypatch.setattr(Path, "replace", fail)
         with pytest.raises(OSError, match="disk full"):
-            ledger.claim("s", {"a": "1"})
+            claim(ledger, "s", {"a": "1"})
         assert list(tmp_path.iterdir()) == []
 
     def test_cache_dir(self, tmp_path: Path) -> None:
@@ -251,6 +264,25 @@ class TestRunner:
         )
         assert "copilot" in output["additionalContext"]
         assert "only claude" not in output["additionalContext"]
+
+    def test_contexts_left_out_for_size_stay_pending(
+        self, ws: Workspace, runner: HookRunner, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for index in range(80):
+            ws.context(
+                "home", f"c{index:02}.md", f"name: c{index:02}\nskills: s", "B" * 300
+            )
+        first = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "more contexts omitted" in first
+        assert "--- c00" not in first
+        for index in range(1, 80):
+            (ws.home / f".agents/context/c{index:02}.md").unlink()
+        second = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "--- c00" in second
 
     def test_bad_json_raises(self, ws: Workspace, runner: HookRunner) -> None:
         with pytest.raises(ValueError, match="Expecting"):

@@ -213,7 +213,7 @@ class Commands:
                 json.dumps([_describe(c) for c in found], indent=2, default=str)
             )
         else:
-            self._write(render(request.skill, found))
+            self._write(render(request.skill, found, harness=request.harness).text)
         return 0
 
     def _hook(self, invocation: Invocation) -> int:

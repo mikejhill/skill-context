@@ -180,11 +180,25 @@ def _bundled_files(folder: Path) -> tuple[str, ...]:
 
 def discover(cwd: Path, home: Path) -> Catalog:
     """Scan every root that applies to `cwd`."""
-    roots = find_roots(cwd, home)
     contexts: list[ContextFile] = []
     problems: list[Problem] = []
-    for root in roots:
+    roots: list[ContextRoot] = []
+    for root in find_roots(cwd, home):
+        if root.confined and not root.path.resolve().is_relative_to(
+            root.anchor.resolve()
+        ):
+            problems.append(
+                Problem(
+                    root.path,
+                    "the context folder links outside its project; ignored",
+                    Severity.WARNING,
+                )
+            )
+            continue
+        roots.append(root)
         found, issues = Scanner(root).scan()
         contexts.extend(found)
         problems.extend(issues)
-    return Catalog(roots=roots, contexts=tuple(contexts), problems=tuple(problems))
+    return Catalog(
+        roots=tuple(roots), contexts=tuple(contexts), problems=tuple(problems)
+    )

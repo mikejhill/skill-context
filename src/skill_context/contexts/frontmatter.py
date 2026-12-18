@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 import yaml
@@ -161,4 +162,17 @@ class ContextBuilder:
         if not isinstance(value, Mapping):
             self._error(f"'{key}' must be a mapping")
             return {}
-        return {str(k): v for k, v in value.items()}
+        return {str(k): _plain(v) for k, v in value.items()}
+
+
+def _plain(value: object) -> object:
+    """Turn YAML values into JSON-compatible ones: string keys, ISO dates."""
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple | set):
+        return [_plain(v) for v in value]
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)

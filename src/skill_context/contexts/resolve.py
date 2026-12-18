@@ -54,32 +54,47 @@ def matches_harness(context: ContextFile, harness: str | None) -> bool:
     return harness.casefold() in {h.casefold() for h in context.harnesses}
 
 
-def expand_home(pattern: str, home: Path) -> Path:
-    """Replace a leading `~` with the home folder."""
-    if pattern == "~":
-        return home
-    if pattern.startswith(("~/", "~\\")):
-        return home / pattern[2:]
-    return Path(pattern)
+def _split_pattern(raw: str, anchor: Path, home: Path) -> tuple[Path | None, str]:
+    """A literal base folder and the glob part matched below it.
+
+    `~/x` is `x` below the home folder; a relative pattern is below the
+    anchor; an absolute pattern has no literal base.
+    """
+    if raw == "~":
+        return home, ""
+    if raw.startswith(("~/", "~\\")):
+        return home, raw[2:]
+    if Path(raw).is_absolute() or Path(raw).anchor:
+        return None, raw
+    return anchor, raw
+
+
+def _matches(folder: Path, base: Path | None, pattern: str) -> bool:
+    if base is None:
+        return folder.full_match(pattern, case_sensitive=_CASE_SENSITIVE_PATHS)
+    if not folder.is_relative_to(base):
+        return False
+    relative = folder.relative_to(base)
+    if pattern in {"", "."}:
+        return relative == Path()
+    return relative != Path() and relative.full_match(
+        pattern, case_sensitive=_CASE_SENSITIVE_PATHS
+    )
 
 
 def matches_workspace(context: ContextFile, cwd: Path, home: Path) -> bool:
     """Whether `cwd`, or a folder above it, matches a `workspaces` pattern.
 
-    Patterns use `~` for the home folder and `**` for any depth. A relative
-    pattern resolves against the folder that holds the context's `.agents`.
+    Patterns use `~` for the home folder and `*` or `**` as globs. A relative
+    pattern applies below the folder that holds the context's `.agents`. The
+    home and anchor folders are taken literally, never as globs.
     """
     if context.workspaces is None:
         return True
     folders = (cwd, *cwd.parents)
     for raw in context.workspaces:
-        pattern = expand_home(raw, home)
-        if not pattern.is_absolute():
-            pattern = context.root.anchor / pattern
-        if any(
-            folder.full_match(pattern, case_sensitive=_CASE_SENSITIVE_PATHS)
-            for folder in folders
-        ):
+        base, pattern = _split_pattern(raw, context.root.anchor, home)
+        if any(_matches(folder, base, pattern) for folder in folders):
             return True
     return False
 

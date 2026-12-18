@@ -271,6 +271,20 @@ def test_main_reads_and_writes_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stdout.encoding == "utf-8"
 
 
+def test_hook_startup_failure_exits_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone() -> Path:
+        raise FileNotFoundError("cwd deleted")
+
+    monkeypatch.setattr(Path, "cwd", staticmethod(gone))
+    monkeypatch.setattr("sys.argv", ["skill-context", "hook", "--harness", "claude"])
+    with pytest.raises(SystemExit) as raised:
+        Application.main()
+    assert raised.value.code == 0
+    monkeypatch.setattr("sys.argv", ["skill-context", "list"])
+    with pytest.raises(FileNotFoundError):
+        Application.main()
+
+
 def test_default_base() -> None:
     assert default_base("1.2.3") == "uvx skill-context@1.2.3"
     with pytest.raises(UsageError):

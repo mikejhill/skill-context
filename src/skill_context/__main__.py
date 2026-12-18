@@ -27,17 +27,24 @@ class Application:
 
         Hooks exchange UTF-8 JSON, whatever the console's code page is.
         """
-        for stream in (sys.stdin, sys.stdout, sys.stderr):
-            if isinstance(stream, io.TextIOWrapper):
-                stream.reconfigure(encoding="utf-8", errors="replace")
+        argv = sys.argv[1:]
+        try:
+            for stream in (sys.stdin, sys.stdout, sys.stderr):
+                if isinstance(stream, io.TextIOWrapper):
+                    stream.reconfigure(encoding="utf-8", errors="replace")
+            home, cwd = Path.home(), Path.cwd()
+        except (OSError, RuntimeError) as err:
+            if not Application.is_hook(argv):
+                raise
+            sys.exit(Application.hook_failed(err))
         sys.exit(
             Application.run(
-                sys.argv[1:],
+                argv,
                 stdin=sys.stdin,
                 stdout=sys.stdout,
                 env=os.environ,
-                home=Path.home(),
-                cwd=Path.cwd(),
+                home=home,
+                cwd=cwd,
             )
         )
 

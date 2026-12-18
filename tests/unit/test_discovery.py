@@ -136,6 +136,17 @@ class TestScan:
         assert all(p.severity is Severity.WARNING for p in catalog.problems)
         assert len(catalog.problems) == 4
 
+    def test_project_root_linking_elsewhere_is_ignored(self, ws: Workspace) -> None:
+        ws.context("other", "x.md", "name: x\nskills: s")
+        try:
+            (ws.repo / ".agents").symlink_to(ws.root / "other/.agents")
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        catalog = discover(ws.repo, ws.home)
+        assert catalog.contexts == ()
+        assert catalog.roots == ()
+        assert "links outside its project" in catalog.problems[0].message
+
     def test_home_links_may_point_anywhere(self, ws: Workspace) -> None:
         ws.context("other", "team.md", "name: team\nskills: s")
         (ws.home / ".agents/context").mkdir(parents=True)

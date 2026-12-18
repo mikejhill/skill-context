@@ -59,24 +59,44 @@ class HookRunner:
         self, harness: Harness, hook: HookEvent, skills: tuple[str, ...]
     ) -> str:
         catalog = discover(hook.cwd, self.home)
-        found: list[tuple[str, list[ContextFile]]] = []
-        wanted: dict[str, str] = {}
-        for skill in skills:
-            request = Request(
-                skill=skill, cwd=hook.cwd, home=self.home, harness=harness.value
+        found = [
+            (
+                skill,
+                resolve(
+                    catalog,
+                    Request(
+                        skill=skill, cwd=hook.cwd, home=self.home, harness=harness.value
+                    ),
+                ),
             )
-            contexts = resolve(catalog, request)
-            found.append((skill, contexts))
-            for context in contexts:
-                wanted[f"{skill}\0{context.name}"] = fingerprint(context)
-        fresh = (
-            set(wanted)
-            if hook.session_id is None
-            else self.ledger.claim(hook.session_id, wanted)
-        )
-        blocks = [
-            render(skill, chosen)
-            for skill, contexts in found
-            if (chosen := [c for c in contexts if f"{skill}\0{c.name}" in fresh])
+            for skill in skills
         ]
+        blocks: list[str] = []
+
+        def choose(recorded: Mapping[str, str]) -> dict[str, str]:
+            """Render what changed; record only what the blocks name."""
+            delivered: dict[str, str] = {}
+            for skill, contexts in found:
+                fresh = [
+                    c
+                    for c in contexts
+                    if recorded.get(_key(skill, c)) != fingerprint(c)
+                ]
+                if not fresh:
+                    continue
+                rendered = render(skill, fresh, harness=harness.value)
+                blocks.append(rendered.text)
+                delivered.update(
+                    {_key(skill, c): fingerprint(c) for c in rendered.included}
+                )
+            return delivered
+
+        if hook.session_id is None:
+            choose({})
+        else:
+            self.ledger.update(hook.session_id, choose)
         return "\n\n".join(blocks)
+
+
+def _key(skill: str, context: ContextFile) -> str:
+    return f"{skill}\0{context.name}"

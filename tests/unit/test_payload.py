@@ -121,6 +121,11 @@ class TestCodex:
             ("ls skills/a/SKILL.md", ()),
             ("type.exe skills\\a\\SKILL.md", ("a",)),
             ("echo x; head -n 5 skills/a/SKILL.md", ("a",)),
+            ("cat README.md && git add skills/review/SKILL.md", ()),
+            ("git diff -- skills/review/SKILL.md | head -80", ()),
+            ("bash -lc 'cat skills/a/SKILL.md'", ("a",)),
+            ("pwsh -NoProfile -Command Get-Content skills/a/SKILL.md", ("a",)),
+            ("& /usr/bin/cat skills/a/SKILL.md", ("a",)),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:

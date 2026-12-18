@@ -43,7 +43,12 @@ def load(path: Path) -> JsonObject:
 
 
 def save(path: Path, data: Mapping[str, object]) -> None:
-    """Write JSON atomically, so a crash never leaves a half-written file."""
+    """Write JSON atomically, so a crash never leaves a half-written file.
+
+    A symlinked file (for example from a dotfiles repository) is written
+    through, so the link keeps pointing at the managed file.
+    """
+    path = path.resolve() if path.is_symlink() else path
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
