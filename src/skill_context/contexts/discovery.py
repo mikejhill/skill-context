@@ -166,7 +166,7 @@ class Scanner:
         try:
             return split(text)
         except ContextFileError as err:
-            if not loose or (_NAME_KEY.search(text) and _SKILLS_KEY.search(text)):
+            if not loose or _looks_declared(text):
                 self._problems.append(Problem(path, str(err)))
         return None
 
@@ -174,6 +174,23 @@ class Scanner:
         self._problems.extend(parsed.problems)
         if parsed.context is not None:
             self._contexts.append(parsed.context)
+
+
+def _looks_declared(text: str) -> bool:
+    """Whether unparsable frontmatter still names top-level `name` and `skills`.
+
+    Only the frontmatter counts: the lines between the fences, or, with no
+    closing fence, the lines up to the first blank line.
+    """
+    lines = text.lstrip("\ufeff").splitlines()[1:]
+    closers = [i for i, line in enumerate(lines) if line.rstrip() in {"---", "..."}]
+    if closers:
+        region = lines[: closers[0]]
+    else:
+        blank = [i for i, line in enumerate(lines) if not line.strip()]
+        region = lines[: blank[0]] if blank else lines
+    head = "\n".join(region)
+    return bool(_NAME_KEY.search(head) and _SKILLS_KEY.search(head))
 
 
 def _bundled_files(folder: Path) -> tuple[str, ...]:

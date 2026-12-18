@@ -95,7 +95,8 @@ class TestScan:
         assert "no frontmatter" in catalog.problems[0].message
 
     def test_invalid_files_are_problems(self, ws: Workspace) -> None:
-        ws.write("home/.agents/context/bad.md", "---\nname: [x\nskills: s\n---\n")
+        ws.write("home/.agents/context/bad.md", "---\nname: [x\n\nskills: s\n---\n")
+        ws.write("home/.agents/context/open.md", "---\nname: x\nskills: s\n")
         ws.context("home", "invalid.md", "name: ''\nskills: s")
         ws.write("home/.agents/context/latin.md", "")
         (ws.home / ".agents/context/latin.md").write_bytes(b"\xff\xfe\x00bad")
@@ -111,6 +112,11 @@ class TestScan:
     def test_notes_with_a_rule_are_not_problems(self, ws: Workspace) -> None:
         ws.write("home/.agents/context/notes.md", "---\nA rule, then notes.\n")
         ws.write("home/.agents/context/list.md", "---\n- a\n---\n")
+        ws.write(
+            "home/.agents/context/readme.md",
+            "---\ntitle: [x\n---\nExample:\nname: n\nskills: s\n",
+        )
+        ws.write("home/.agents/context/rule.md", "---\nText\n\nname: n\nskills: s\n")
         assert discover(ws.repo, ws.home).problems == ()
 
     def test_symlink_loops_end(self, ws: Workspace) -> None:

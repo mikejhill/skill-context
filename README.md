@@ -105,8 +105,10 @@ The root package is `com.acme`. ...
 ```
 
 Each context is injected once per session and agent, even when several
-skills share it; a changed context is injected again with every nearer
-context after it, and compaction or `/clear` resets the record. A context
+skills share it. A changed context, or one that a same-name context from
+another folder replaced, is injected again with every nearer context after
+it, so nearer contexts always come last. Compaction or `/clear` resets the
+record. A context
 omitted for size is offered again once the skill's set of contexts changes.
 A block is capped at
 8 KB: past that, the farthest contexts shrink first, to a header, then to

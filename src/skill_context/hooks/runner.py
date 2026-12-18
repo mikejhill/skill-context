@@ -76,30 +76,30 @@ class HookRunner:
         agent = hook.agent_id or ""
 
         def choose(recorded: Mapping[str, str]) -> dict[str, str]:
-            """Render what this agent has not seen; record what each block held."""
+            """Render what the conversation lacks; record the order it now has."""
             seen = dict(recorded)
+            counter = _Counter(seen, agent)
             for skill, contexts in found:
                 stack_key, stack = _stack_key(agent, skill), _stack(contexts)
-                same_stack = seen.get(stack_key) == stack
-                fresh = [
-                    i
-                    for i, c in enumerate(contexts)
-                    if not _delivered(
-                        seen.get(_key(agent, c)), c, same_stack=same_stack
-                    )
-                ]
+                start = _first_stale(
+                    seen, agent, contexts, same_stack=seen.get(stack_key) == stack
+                )
                 if contexts:
                     seen[stack_key] = stack
-                if not fresh:
+                if start is None:
                     continue
-                # Contexts are farthest first and nearer ones refine farther
-                # ones, so resend everything nearer than the first change.
-                rendered = render(skill, contexts[fresh[0] :], harness=harness.value)
+                # Nearer contexts refine farther ones, so everything nearer than
+                # the first stale context is sent again after it.
+                tail = contexts[start:]
+                rendered = render(skill, tail, harness=harness.value)
                 blocks.append(rendered.text)
                 included = {id(c) for c in rendered.included}
-                for c in contexts[fresh[0] :]:
-                    mark = "" if id(c) in included else _OMITTED
-                    seen[_key(agent, c)] = mark + fingerprint(c)
+                for c in tail:
+                    omitted = id(c) not in included
+                    seen[_key(agent, c)] = _Entry(
+                        counter.next(), omitted, fingerprint(c)
+                    ).dump()
+            counter.save()
             return {k: v for k, v in seen.items() if recorded.get(k) != v}
 
         if hook.session_id is None:
@@ -109,11 +109,77 @@ class HookRunner:
         return "\n\n".join(blocks)
 
 
-_OMITTED = "omitted:"
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """When a context last entered the conversation, and in which version."""
+
+    order: int
+    omitted: bool
+    fingerprint: str
+
+    def dump(self) -> str:
+        return (
+            f"{self.order}:{'omitted' if self.omitted else 'sent'}:{self.fingerprint}"
+        )
+
+    @staticmethod
+    def load(value: str | None) -> _Entry | None:
+        order, _, rest = (value or "").partition(":")
+        state, _, mark = rest.partition(":")
+        if not order.isdigit() or state not in {"sent", "omitted"} or not mark:
+            return None
+        return _Entry(int(order), state == "omitted", mark)
+
+
+class _Counter:
+    """The agent's injection order, kept in the session record."""
+
+    def __init__(self, seen: dict[str, str], agent: str) -> None:
+        self._seen = seen
+        self._key = f"{agent}\0order"
+        value = seen.get(self._key, "0")
+        self._value = int(value) if value.isdigit() else 0
+
+    def next(self) -> int:
+        self._value += 1
+        return self._value
+
+    def save(self) -> None:
+        if self._value:
+            self._seen[self._key] = str(self._value)
+
+
+def _first_stale(
+    seen: Mapping[str, str],
+    agent: str,
+    contexts: Sequence[ContextFile],
+    *,
+    same_stack: bool,
+) -> int | None:
+    """The first context the conversation lacks, or holds before a farther one.
+
+    A context is current when its last injection for this name was this
+    version (or it was left out for size from this same stack) and came after
+    every farther context in the stack.
+    """
+    latest = 0
+    for index, context in enumerate(contexts):
+        entry = _Entry.load(seen.get(_key(agent, context)))
+        if (
+            entry is None
+            or entry.fingerprint != fingerprint(context)
+            or (entry.omitted and not same_stack)
+            or entry.order <= latest
+        ):
+            return index
+        latest = entry.order
+    return None
 
 
 def _key(agent: str, context: ContextFile) -> str:
-    return f"{agent}\0{context.path}"
+    # By name: a same-name context from another folder replaces this one in
+    # the conversation, so switching back must send this one again.
+    return f"{agent}\0context\0{context.name}"
 
 
 def _stack_key(agent: str, skill: str) -> str:
@@ -123,9 +189,3 @@ def _stack_key(agent: str, skill: str) -> str:
 def _stack(contexts: Sequence[ContextFile]) -> str:
     joined = "\0".join(f"{c.path}\0{fingerprint(c)}" for c in contexts)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
-
-
-def _delivered(value: str | None, context: ContextFile, *, same_stack: bool) -> bool:
-    """Seen as is, or left out for size from a stack that has not changed since."""
-    current = fingerprint(context)
-    return value == current or (same_stack and value == _OMITTED + current)

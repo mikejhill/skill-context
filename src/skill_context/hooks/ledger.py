@@ -80,7 +80,9 @@ class Ledger:
             if delivered:
                 self._write(session_id, {**current, **delivered})
         if delivered:
-            self._prune()
+            # Housekeeping must never cost an injection that is already recorded.
+            with contextlib.suppress(OSError):
+                self._prune()
 
     def reset(self, session_id: str) -> None:
         """Forget the session's injections, after the conversation lost them."""

@@ -114,6 +114,17 @@ class TestLedger:
         assert not old.exists()
         assert foreign.exists()
 
+    def test_prune_failure_keeps_the_injection(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(_: Ledger) -> None:
+            raise PermissionError("cannot list")
+
+        monkeypatch.setattr(Ledger, "_prune", fail)
+        ledger = Ledger(tmp_path)
+        assert claim(ledger, "s", {"a": "1"}) == {"a"}
+        assert ledger.recorded("s") == {"a": "1"}
+
     def test_waits_for_and_breaks_stale_locks(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -248,6 +259,50 @@ class TestRunner:
         )
         out = self.context_of(runner.run(Harness.CODEX, prompt, ws.repo))
         assert out.count("shared body") == 1
+
+    def test_switching_back_restores_the_overridden_context(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "j.md", "name: j\nskills: s", "home rule")
+        ws.context("repo", "j.md", "name: j\nskills: s", "repo rule")
+        other = ws.root / "other"
+        (other / ".git").mkdir(parents=True)
+
+        def load(cwd: Path) -> str:
+            return runner.run(Harness.CLAUDE, claude_skill("s", cwd), cwd)
+
+        assert "home rule" in self.context_of(load(other))
+        assert "repo rule" in self.context_of(load(ws.repo))
+        assert "home rule" in self.context_of(load(other))
+        assert load(other) == ""
+
+    def test_shared_edit_replays_each_skills_nearer_context(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        home = ws.context("home", "h.md", "name: h\nskills: '*'", "home v1")
+        ws.context("repo", "a.md", "name: a\nskills: a", "near a")
+        ws.context("repo", "b.md", "name: b\nskills: b", "near b")
+        for skill in ("a", "b"):
+            runner.run(Harness.CLAUDE, claude_skill(skill, ws.repo), ws.repo)
+        home.write_text("---\nname: h\nskills: '*'\n---\nhome v2", encoding="utf-8")
+        first = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("a", ws.repo), ws.repo)
+        )
+        assert "home v2" in first
+        assert "near a" in first
+        second = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("b", ws.repo), ws.repo)
+        )
+        assert "near b" in second
+        assert "home v2" not in second
+
+    def test_corrupt_record_entries_are_resent(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "j.md", "name: j\nskills: s", "body")
+        runner.ledger.update("s", lambda _: {"\0context\0j": "x", "\0order": "y"})
+        out = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        assert "body" in self.context_of(out)
 
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner
