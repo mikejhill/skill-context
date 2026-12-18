@@ -129,6 +129,10 @@ class TestCodex:
             ('echo "example; cat skills/a/SKILL.md"', ()),
             ("git commit -m 'docs\n\ncat skills/a/SKILL.md'", ()),
             ("cat 'skills/a/SKILL.md' && echo 'a|b'", ("a",)),
+            ("cat skills/a/SKILL.md-old", ()),
+            ("cat skills/a/SKILL.md~", ()),
+            ("cat skills/a/SKILL.md/README", ()),
+            ("cat skills/a/SKILL.md;", ("a",)),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:
@@ -205,6 +209,16 @@ class TestCopilot:
         )
         assert hook.skills == ("x",)
         assert hook.session_id == "s"
+
+    def test_agent_id(self) -> None:
+        hook = parse(
+            Harness.COPILOT,
+            {"toolName": "skill", "toolArgs": {"skill": "x"}, "agentId": "sub"},
+            CWD,
+            "postToolUse",
+        )
+        assert hook.agent_id == "sub"
+        assert parse(Harness.COPILOT, {}, CWD, "postToolUse").agent_id is None
 
     def test_prompt_without_slash_mentions_nothing(self) -> None:
         hook = parse(

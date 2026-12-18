@@ -47,6 +47,12 @@ class TestPlan:
         assert not is_launcher("echo hi; skill-context")
         assert not is_own("echo skill-context")
         assert not is_own(None)
+        assert is_own("uv tool run skill-context@1.2.3 hook --harness codex")
+        assert is_own("python3 -m skill_context hook --harness claude")
+        assert not is_own("echo skill-context hook --harness claude")
+        assert not is_own("skill-context hook --harness claude\nrm -rf x")
+        assert not is_own("uvx other-skill-context hook --harness claude")
+        assert not is_launcher("skill-context\n")
 
     def test_registrations(self) -> None:
         claude = registrations(Target.CLAUDE, BASE)
@@ -202,6 +208,15 @@ class TestConfig:
         stripped: Any = strip_copilot(data, Path("c"))
         assert stripped["hooks"]["postToolUse"] == [
             {"type": "command", "powershell": "Write-Host hi"}
+        ]
+
+    def test_copilot_keeps_a_users_windows_override(self) -> None:
+        own = f"{BASE} hook --harness copilot --event postToolUse"
+        mixed = {"type": "command", "bash": own, "windows": "user.cmd"}
+        data: dict[str, object] = {"hooks": {"postToolUse": [mixed]}}
+        stripped: Any = strip_copilot(data, Path("c"))
+        assert stripped["hooks"]["postToolUse"] == [
+            {"type": "command", "windows": "user.cmd"}
         ]
 
     def test_has_own(self) -> None:

@@ -286,9 +286,10 @@ class Commands:
         base = invocation.base or default_base(VERSION)
         if not is_launcher(base):
             raise UsageError(
-                "--command must run skill-context (for example "
-                "'uvx skill-context@1.0.0' or 'python -m skill_context'), "
-                "so its hooks can be found and removed later"
+                "--command must be a plain skill-context launcher: "
+                "'uvx skill-context@1.0.0', 'uv tool run skill-context', "
+                "'python -m skill_context', or a path to the skill-context "
+                "executable, so its hooks can be found and removed later"
             )
         installer = Installer(self.home, self.env)
         for target in invocation.targets:

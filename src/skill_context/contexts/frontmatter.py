@@ -52,7 +52,13 @@ def split(text: str) -> Document:
         raise ContextFileError("frontmatter has no closing '---' line")
     try:
         data = yaml.safe_load(raw) if raw.strip() else {}
-    except (yaml.YAMLError, ValueError, TypeError, OverflowError) as err:
+    except (
+        yaml.YAMLError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+    ) as err:
         raise ContextFileError(f"frontmatter is not valid YAML: {err}") from err
     if not isinstance(data, Mapping):
         raise ContextFileError("frontmatter must be a YAML mapping")

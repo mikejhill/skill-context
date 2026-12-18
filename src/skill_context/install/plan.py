@@ -34,31 +34,40 @@ class Registration:
     matcher: str | None = None
 
 
-_WORD = r"""[^\s;&|<>()`]+"""
-_MARKER = (
-    r"""["']?(?:[^\s"';&|<>()`]*[/\\])?"""
-    r"""(?:skill-context(?:@[^\s"';&|<>()`]+)?|skill_context)(?:\.exe)?["']?"""
+_PATH = r"""(?:"[^"\n]*[/\\]|'[^'\n]*[/\\]|[^\s"'\n;&|<>()`$]*[/\\])?"""
+_EXE = r"""skill-context(?:\.exe)?["']?"""
+_PIN = r"""skill-context(?:@[A-Za-z0-9.+_-]+)?"""
+# Every launcher skill-context accepts, as one closed grammar: uvx or `uv tool
+# run` with the package, a Python with `-m skill_context`, or the executable.
+_LAUNCHERS = (
+    rf"""(?:{_PATH}uvx(?:\.exe)?["']?|{_PATH}uv(?:\.exe)?["']?[ \t]+tool[ \t]+run)"""
+    rf"""[ \t]+{_PIN}""",
+    rf"""{_PATH}(?:python3?|py)(?:\.exe)?["']?[ \t]+-m[ \t]+skill_context""",
+    rf"""{_PATH}{_EXE}""",
 )
-_LAUNCHER = re.compile(rf"^\s*(?:{_WORD}\s+)*?{_MARKER}\s*$")
+_LAUNCHER = "(?:" + "|".join(_LAUNCHERS) + ")"
+_LAUNCHER_ONLY = re.compile(rf"[ \t]*{_LAUNCHER}[ \t]*")
 _OWN_HOOK = re.compile(
-    rf"^\s*(?:{_WORD}\s+)*?{_MARKER}\s+hook --harness (?:claude|codex|copilot)"
-    r"(?:\s+--event\s+\w+)?\s*$"
+    rf"[ \t]*{_LAUNCHER}[ \t]+hook --harness (?:claude|codex|copilot)"
+    r"(?: --event [A-Za-z]+)?[ \t]*"
 )
 
 
 def is_own(command: object) -> bool:
-    """Whether a configured hook command is one skill-context installed.
+    """Whether a configured hook command is exactly one skill-context installed.
 
-    The whole command must be a plain launcher (no shell operators) ending in
-    `skill-context` (optionally `@version`) or the `skill_context` module,
-    then `hook --harness <name>` and an optional `--event`.
+    The whole command must be a known launcher (`uvx skill-context[@version]`,
+    `uv tool run skill-context[@version]`, `python -m skill_context`, or the
+    `skill-context` executable, each optionally with a path) followed by
+    `hook --harness <name>` and an optional `--event`. Nothing else may be in
+    the command, so a user's command is never mistaken for one.
     """
-    return isinstance(command, str) and _OWN_HOOK.match(command) is not None
+    return isinstance(command, str) and _OWN_HOOK.fullmatch(command) is not None
 
 
 def is_launcher(base: str) -> bool:
-    """Whether a launcher ends in skill-context, so its hooks can be found again."""
-    return _LAUNCHER.match(base) is not None
+    """Whether `base` is a launcher whose hooks `is_own` will recognize."""
+    return _LAUNCHER_ONLY.fullmatch(base) is not None
 
 
 def registrations(target: Target, base: str) -> tuple[Registration, ...]:

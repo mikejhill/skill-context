@@ -30,7 +30,7 @@ DEFAULT_FLOOR = 80.0
 LINE = re.compile(r"^\s*(?P<name>\S+__mutmut_\d+):\s*(?P<status>.+?)\s*$")
 DETECTED = {"killed", "timeout", "caught by type check"}
 UNDETECTED = {"survived", "no tests", "suspicious"}
-INCOMPLETE = {"not checked", "segfault"}
+INCOMPLETE = {"not checked", "segfault", "check was interrupted by user"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +52,9 @@ class MutationScore:
 
     @property
     def incomplete(self) -> int:
-        """Mutants that were not evaluated."""
-        return sum(self.counts.get(status, 0) for status in INCOMPLETE)
+        """Mutants that were not evaluated, including any unrecognized status."""
+        known = DETECTED | UNDETECTED
+        return sum(n for status, n in self.counts.items() if status not in known)
 
     @property
     def percent(self) -> float:

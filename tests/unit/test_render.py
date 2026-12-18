@@ -135,3 +135,10 @@ def test_many_contexts_render_quickly() -> None:
     start = time.perf_counter()
     render("s", contexts)
     assert time.perf_counter() - start < 2
+
+
+def test_omitted_note_names_the_pinned_launcher(monkeypatch: Any) -> None:  # noqa: ANN401
+    contexts = [context(f"c{i:03}", "B") for i in range(400)]
+    assert "uvx" not in draw("s", contexts, limit=2000)
+    monkeypatch.setattr("skill_context.contexts.render.VERSION", "1.2.3")
+    assert "`uvx skill-context@1.2.3`" in draw("s", contexts, limit=2000)

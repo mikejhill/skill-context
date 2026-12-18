@@ -86,10 +86,11 @@ _DROPPED = 3
 
 def _omitted_note(skill: str, dropped: int, harness: str | None) -> str:
     scope = f" --harness {harness}" if harness is not None else ""
+    example = "" if VERSION == "0.0.0" else f", such as `uvx skill-context@{VERSION}`"
     return (
         f"({dropped} more contexts omitted over the size limit. List every "
-        f"matching file with `uvx skill-context@{VERSION} resolve {skill}"
-        f"{scope} --json` and read them.)"
+        f"matching file with `skill-context resolve {skill}{scope} --json`, run "
+        f"the way the hooks run it{example}, and read them.)"
     )
 
 

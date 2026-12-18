@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,6 +35,8 @@ class HookEvent:
         cwd: The session's working directory.
         reset: The conversation was compacted or cleared, so earlier
             injections are gone.
+        agent_id: The subagent the event came from, when the payload names
+            one; each subagent has its own conversation.
     """
 
     event: str
@@ -43,11 +45,12 @@ class HookEvent:
     skills: tuple[str, ...] = ()
     mentioned: tuple[str, ...] = ()
     reset: bool = False
+    agent_id: str | None = None
 
 
 _RESET_SOURCES = frozenset({"compact", "clear"})
 _SKILL_FILE = re.compile(
-    r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?![\w.])""",
+    r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?=$|[\s"'`;|&)])""",
     re.IGNORECASE,
 )
 _READERS = frozenset(
@@ -218,4 +221,6 @@ def parse(
         or _text(payload, "hookEventName")
         or ""
     )
-    return _PARSERS[harness](payload, name, _cwd(payload, cwd))
+    hook = _PARSERS[harness](payload, name, _cwd(payload, cwd))
+    agent = _text(payload, "agentId") or _text(payload, "agent_id")
+    return hook if agent is None else replace(hook, agent_id=agent)

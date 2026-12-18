@@ -71,19 +71,18 @@ class Application:
             stream=sys.stderr,
         )
         commands = Commands(home=home, env=env, stdin=stdin, stdout=stdout)
+        if invocation.command == "hook":
+            try:
+                return commands.run(invocation)
+            except (Exception, KeyboardInterrupt) as err:  # noqa: BLE001 - a hook never fails its harness
+                return Application.hook_failed(err)
         try:
             return commands.run(invocation)
         except KeyboardInterrupt:
             return 130
         except AppError as err:
-            if invocation.command == "hook":
-                return Application.hook_failed(err)
             LOG.error("%s", err)  # noqa: TRY400 - expected failures need no traceback
             return err.exit_code
-        except Exception as err:
-            if invocation.command == "hook":
-                return Application.hook_failed(err)
-            raise
 
     @staticmethod
     def is_hook(argv: Sequence[str]) -> bool:

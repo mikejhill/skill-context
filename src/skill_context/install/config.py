@@ -119,7 +119,7 @@ def add_grouped(
     return result
 
 
-_COPILOT_COMMANDS = ("bash", "powershell", "command")
+_COPILOT_COMMANDS = ("bash", "powershell", "command", "windows", "linux", "osx")
 
 
 def _is_own_copilot(entry: object) -> bool:

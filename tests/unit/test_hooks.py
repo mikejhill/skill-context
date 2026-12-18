@@ -22,24 +22,45 @@ from tests.conftest import Workspace
 
 
 class TestInstalled:
-    def test_project_and_user_folders(self, ws: Workspace) -> None:
-        folders = skill_folders(ws.repo, ws.home, {"CODEX_HOME": str(ws.root / "cx")})
+    def test_codex_folders(self, ws: Workspace) -> None:
+        env = {"CODEX_HOME": str(ws.root / "cx")}
+        folders = skill_folders(Harness.CODEX, ws.repo, ws.home, env)
         assert folders[0] == ws.repo / ".agents/skills"
         assert ws.home / ".agents/skills" in folders
         assert ws.root / "cx/skills" in folders
-        assert ws.home / ".copilot/skills" in folders
+        assert ws.home / ".copilot/skills" not in folders
+        assert ws.repo / ".claude/skills" not in folders
+
+    def test_claude_folders(self, ws: Workspace) -> None:
+        env = {"CLAUDE_CONFIG_DIR": str(ws.root / "cc")}
+        folders = skill_folders(Harness.CLAUDE, ws.repo, ws.home, env)
+        assert folders[0] == ws.repo / ".claude/skills"
+        assert ws.root / "cc/skills" in folders
+        assert ws.home / ".agents/skills" not in folders
+
+    def test_copilot_folders(self, ws: Workspace) -> None:
+        extra = os.pathsep.join([str(ws.root / "x1"), "", str(ws.root / "x2")])
+        env = {"COPILOT_HOME": str(ws.root / "cp"), "COPILOT_SKILLS_DIRS": extra}
+        folders = skill_folders(Harness.COPILOT, ws.repo, ws.home, env)
+        for folder in (".github/skills", ".claude/skills", ".agents/skills"):
+            assert ws.repo / folder in folders
+        assert ws.root / "cp/skills" in folders
+        assert ws.root / "x1" in folders
+        assert ws.root / "x2" in folders
 
     def test_finds_skill_files(self, ws: Workspace) -> None:
         ws.skill("a")
         ws.write("repo/.github/skills/b/SKILL.md", "x")
-        folders = skill_folders(ws.repo, ws.home, {})
+        folders = skill_folders(Harness.COPILOT, ws.repo, ws.home, {})
         assert is_installed("a", folders)
         assert is_installed("plug:b", folders)
         assert not is_installed("c", folders)
+        assert not is_installed("b", skill_folders(Harness.CODEX, ws.repo, ws.home, {}))
 
     @pytest.mark.parametrize("name", ["", ".", "..", "a/b", f"a{os.sep}b"])
     def test_rejects_paths(self, ws: Workspace, name: str) -> None:
-        assert not is_installed(name, skill_folders(ws.repo, ws.home, {}))
+        folders = skill_folders(Harness.CODEX, ws.repo, ws.home, {})
+        assert not is_installed(name, folders)
 
 
 def claim(ledger: Ledger, session: str, wanted: dict[str, str]) -> set[str]:
@@ -197,6 +218,29 @@ class TestRunner:
         path.write_text("---\nname: j\nskills: s\n---\nv2", encoding="utf-8")
         again = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
         assert "v2" in self.context_of(again)
+
+    def test_home_edit_resends_the_nearer_context(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        home = ws.context("home", "j.md", "name: j\nskills: s", "home v1")
+        ws.context("repo", "p.md", "name: p\nskills: s", "project rule")
+        runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        home.write_text("---\nname: j\nskills: s\n---\nhome v2", encoding="utf-8")
+        again = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "home v2" in again
+        assert "project rule" in again
+
+    def test_each_agent_gets_its_own_injection(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "j.md", "name: j\nskills: s", "body")
+        main = claude_skill("s", ws.repo)
+        sub = json.loads(main) | {"agent_id": "a1"}
+        assert runner.run(Harness.CLAUDE, main, ws.repo)
+        assert runner.run(Harness.CLAUDE, json.dumps(sub), ws.repo)
+        assert runner.run(Harness.CLAUDE, json.dumps(sub), ws.repo) == ""
 
     def test_reset_allows_injection_again(
         self, ws: Workspace, runner: HookRunner

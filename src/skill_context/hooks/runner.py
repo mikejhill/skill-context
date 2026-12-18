@@ -42,16 +42,16 @@ class HookRunner:
             if hook.session_id is not None:
                 self.ledger.reset(hook.session_id)
             return ""
-        skills = self._skills(hook)
+        skills = self._skills(harness, hook)
         if not skills:
             return ""
         text = self._inject(harness, hook, skills)
         return hook_output(harness, hook.event, text) if text else ""
 
-    def _skills(self, hook: HookEvent) -> tuple[str, ...]:
+    def _skills(self, harness: Harness, hook: HookEvent) -> tuple[str, ...]:
         if not hook.mentioned:
             return hook.skills
-        folders = skill_folders(hook.cwd, self.home, self.env)
+        folders = skill_folders(harness, hook.cwd, self.home, self.env)
         mentioned = tuple(n for n in hook.mentioned if is_installed(n, folders))
         return tuple(dict.fromkeys((*hook.skills, *mentioned)))
 
@@ -72,22 +72,23 @@ class HookRunner:
             for skill in skills
         ]
         blocks: list[str] = []
+        agent = hook.agent_id or ""
 
         def choose(recorded: Mapping[str, str]) -> dict[str, str]:
             """Render what changed; record only what the blocks name."""
             delivered: dict[str, str] = {}
             for skill, contexts in found:
-                fresh = [
-                    c
+                # Contexts layer: when any changed, resend the whole stack so a
+                # nearer context is never read without the one it refines.
+                if all(
+                    recorded.get(_key(agent, skill, c)) == fingerprint(c)
                     for c in contexts
-                    if recorded.get(_key(skill, c)) != fingerprint(c)
-                ]
-                if not fresh:
+                ):
                     continue
-                rendered = render(skill, fresh, harness=harness.value)
+                rendered = render(skill, contexts, harness=harness.value)
                 blocks.append(rendered.text)
                 delivered.update(
-                    {_key(skill, c): fingerprint(c) for c in rendered.included}
+                    {_key(agent, skill, c): fingerprint(c) for c in rendered.included}
                 )
             return delivered
 
@@ -98,5 +99,5 @@ class HookRunner:
         return "\n\n".join(blocks)
 
 
-def _key(skill: str, context: ContextFile) -> str:
-    return f"{skill}\0{context.name}"
+def _key(agent: str, skill: str, context: ContextFile) -> str:
+    return f"{agent}\0{skill}\0{context.name}"

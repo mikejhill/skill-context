@@ -7,32 +7,44 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from skill_context.contexts.discovery import env_folder, project_chain
+from skill_context.hooks.payload import Harness
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-PROJECT_SKILL_DIRS = (
-    Path(".agents/skills"),
-    Path(".claude/skills"),
-    Path(".github/skills"),
-    Path(".codex/skills"),
-)
+PROJECT_SKILL_DIRS: dict[Harness, tuple[str, ...]] = {
+    Harness.CLAUDE: (".claude/skills",),
+    Harness.CODEX: (".agents/skills",),
+    Harness.COPILOT: (".github/skills", ".claude/skills", ".agents/skills"),
+}
 
 
-def skill_folders(cwd: Path, home: Path, env: Mapping[str, str]) -> list[Path]:
-    """Folders that may hold `<name>/SKILL.md`, nearest first."""
+def _user_folders(harness: Harness, home: Path, env: Mapping[str, str]) -> list[Path]:
+    if harness is Harness.CLAUDE:
+        return [env_folder(env, "CLAUDE_CONFIG_DIR", home / ".claude") / "skills"]
+    if harness is Harness.CODEX:
+        return [
+            home / ".agents" / "skills",
+            env_folder(env, "CODEX_HOME", home / ".codex") / "skills",
+        ]
+    extra = [Path(p) for p in env.get("COPILOT_SKILLS_DIRS", "").split(os.pathsep) if p]
+    return [
+        env_folder(env, "COPILOT_HOME", home / ".copilot") / "skills",
+        home / ".agents" / "skills",
+        *extra,
+    ]
+
+
+def skill_folders(
+    harness: Harness, cwd: Path, home: Path, env: Mapping[str, str]
+) -> list[Path]:
+    """Folders the harness loads `<name>/SKILL.md` from, nearest first."""
     folders = [
         folder / sub
         for folder in reversed(project_chain(cwd))
-        for sub in PROJECT_SKILL_DIRS
+        for sub in PROJECT_SKILL_DIRS[harness]
     ]
-    folders += [
-        home / ".agents" / "skills",
-        env_folder(env, "CLAUDE_CONFIG_DIR", home / ".claude") / "skills",
-        env_folder(env, "CODEX_HOME", home / ".codex") / "skills",
-        env_folder(env, "COPILOT_HOME", home / ".copilot") / "skills",
-    ]
-    return folders
+    return folders + _user_folders(harness, home, env)
 
 
 def is_installed(name: str, folders: list[Path]) -> bool:

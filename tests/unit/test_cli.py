@@ -179,6 +179,24 @@ class TestCommands:
         monkeypatch.setattr("skill_context.cli.discover", stop)
         assert run(ws, "list").code == 130
 
+    def test_interrupted_hook_exits_0(
+        self, ws: Workspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def stop(*_: object) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("skill_context.hooks.runner.discover", stop)
+        payload = json.dumps(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Skill",
+                "tool_input": {"skill": "s"},
+                "cwd": str(ws.repo),
+            }
+        )
+        result = run(ws, "hook", "--harness", "claude", stdin=payload)
+        assert (result.code, result.out) == (0, "")
+
     def test_install_uninstall_and_doctor(self, ws: Workspace) -> None:
         install = run(ws, "install", "--command", "uvx skill-context@9.9.9")
         assert install.code == 0
@@ -194,10 +212,11 @@ class TestCommands:
         assert "claude: hooks not installed" in run(ws, "doctor").out
 
     def test_install_one_harness_has_no_codex_note(self, ws: Workspace) -> None:
-        out = run(
-            ws, "install", "--harness", "claude", "--command", "x skill-context"
-        ).out
-        assert "codex" not in out
+        result = run(
+            ws, "install", "--harness", "claude", "--command", "/x/skill-context"
+        )
+        assert result.code == 0
+        assert "codex" not in result.out
 
     def test_install_needs_a_command_in_a_dev_build(
         self,
@@ -231,7 +250,7 @@ class TestFindings:
     ) -> None:
         result = run(ws, "install", "--command", "python -m other")
         assert result.code == 2
-        assert "must run skill-context" in caplog.text
+        assert "plain skill-context launcher" in caplog.text
 
     def test_hook_argument_errors_do_not_block(
         self, ws: Workspace, capsys: pytest.CaptureFixture[str]

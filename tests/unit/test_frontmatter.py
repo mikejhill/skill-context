@@ -52,6 +52,11 @@ class TestSplit:
         with pytest.raises(ContextFileError, match=message):
             split(text)
 
+    def test_deep_nesting_is_a_file_error(self) -> None:
+        text = "---\nname: x\nmetadata: " + "[" * 5000 + "]" * 5000 + "\n---\n"
+        with pytest.raises(ContextFileError):
+            split(text)
+
     def test_empty_file(self) -> None:
         assert split("").frontmatter is None
 
