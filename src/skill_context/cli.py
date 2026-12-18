@@ -126,6 +126,8 @@ class CommandLine:
         given = getattr(args, "cwd", None)
         folder = (cwd / given) if given is not None else cwd
         try:
+            if "\0" in str(folder):
+                raise ValueError("embedded null character")  # noqa: TRY301 - one message for every platform
             resolved = folder.resolve()
         except (OSError, ValueError, RuntimeError) as err:
             msg = f"cannot use folder {given!r}: {err}"
