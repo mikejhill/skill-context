@@ -42,6 +42,9 @@ class TestPlan:
         assert not is_own("skill-context-extra hook --harness claude")
         assert not is_own("skill-context hook --harness vim")
         assert is_own("/opt/bin/skill-context hook --harness copilot --event x")
+        assert not is_own("echo skill-context && another hook --harness claude")
+        assert not is_own("skill-context hook --harness claude; rm -rf x")
+        assert not is_launcher("echo hi; skill-context")
         assert not is_own("echo skill-context")
         assert not is_own(None)
 
@@ -192,6 +195,15 @@ class TestConfig:
             add_copilot({"hooks": {"postToolUse": "x"}}, Path("c"), items)
         assert strip_copilot({"hooks": {"a": "x"}}, Path("c")) == {"hooks": {"a": "x"}}
 
+    def test_copilot_keeps_a_users_other_platform_command(self) -> None:
+        own = f"{BASE} hook --harness copilot --event postToolUse"
+        mixed = {"type": "command", "bash": own, "powershell": "Write-Host hi"}
+        data: dict[str, object] = {"hooks": {"postToolUse": [mixed]}}
+        stripped: Any = strip_copilot(data, Path("c"))
+        assert stripped["hooks"]["postToolUse"] == [
+            {"type": "command", "powershell": "Write-Host hi"}
+        ]
+
     def test_has_own(self) -> None:
         assert not has_own({}, Target.CLAUDE)
         assert not has_own(
@@ -251,6 +263,21 @@ class TestInstaller:
         assert installer.uninstall(Target.COPILOT).action == "removed"
         assert json.loads(path.read_text(encoding="utf-8")) == user
         assert installer.uninstall(Target.COPILOT).action == "not installed"
+
+    def test_copilot_uninstall_keeps_a_symlinked_file(self, tmp_path: Path) -> None:
+        installer = Installer(tmp_path, {})
+        path = installer.path(Target.COPILOT)
+        path.parent.mkdir(parents=True)
+        real = tmp_path / "dotfiles.json"
+        real.write_text("{}", encoding="utf-8")
+        try:
+            path.symlink_to(real)
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        installer.install(Target.COPILOT, BASE)
+        assert installer.uninstall(Target.COPILOT).action == "removed"
+        assert path.is_symlink()
+        assert json.loads(real.read_text(encoding="utf-8")) == {"version": 1}
 
     def test_uninstall_when_absent(self, tmp_path: Path) -> None:
         installer = Installer(tmp_path, {})

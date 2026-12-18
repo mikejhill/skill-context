@@ -143,6 +143,27 @@ class TestBuilder:
             "odd": "b'hi'",
         }
 
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            "&m {x: *m}",
+            "{x: " + "[" * 40 + "1" + "]" * 40 + "}",
+            "{"
+            + ", ".join(f"k{i}: [{', '.join(['x'] * 200)}]" for i in range(60))
+            + "}",
+        ],
+        ids=["cyclic", "deep", "huge"],
+    )
+    def test_cyclic_deep_or_huge_metadata_is_an_error(self, metadata: str) -> None:
+        parsed = build(f"---\nname: a\nskills: b\nmetadata: {metadata}\n---\n")
+        assert parsed.context is None
+        assert "nested too deeply, cyclic, or too large" in parsed.problems[0].message
+
+    def test_non_finite_numbers_become_strings(self) -> None:
+        parsed = build("---\nname: a\nskills: b\nmetadata: {x: .nan, y: -.inf}\n---\n")
+        assert parsed.context is not None
+        assert parsed.context.metadata == {"x": "nan", "y": "-inf"}
+
     def test_null_optional_fields_are_unset(self) -> None:
         context = build(
             "---\nname: a\nskills: b\nharnesses:\ndescription:\nmetadata:\n---\n"

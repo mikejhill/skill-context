@@ -119,21 +119,38 @@ def add_grouped(
     return result
 
 
+_COPILOT_COMMANDS = ("bash", "powershell", "command")
+
+
 def _is_own_copilot(entry: object) -> bool:
     return isinstance(entry, dict) and any(
-        is_own(entry.get(key)) for key in ("bash", "powershell", "command")
+        is_own(entry.get(key)) for key in _COPILOT_COMMANDS
     )
 
 
+def _strip_copilot_entry(entry: object) -> object | None:
+    """The entry without skill-context's commands; None when nothing is left."""
+    if not isinstance(entry, dict) or not _is_own_copilot(entry):
+        return entry
+    kept = {
+        k: v for k, v in entry.items() if not (k in _COPILOT_COMMANDS and is_own(v))
+    }
+    return kept if any(k in kept for k in _COPILOT_COMMANDS) else None
+
+
 def strip_copilot(data: JsonObject, path: Path) -> JsonObject:
-    """Remove skill-context entries from a Copilot hooks file, keeping the rest."""
+    """Remove skill-context commands from a Copilot hooks file, keeping the rest.
+
+    An entry that also runs a user's command on another platform keeps that
+    command.
+    """
     result = copy.deepcopy(data)
     hooks = _hooks(result, path)
     for event in list(hooks):
         entries = hooks[event]
         if not isinstance(entries, list):
             continue
-        kept = [entry for entry in entries if not _is_own_copilot(entry)]
+        kept = [e for e in map(_strip_copilot_entry, entries) if e is not None]
         if kept:
             hooks[event] = kept
         else:

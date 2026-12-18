@@ -34,27 +34,31 @@ class Registration:
     matcher: str | None = None
 
 
-_LAUNCHER = re.compile(
-    r"""(?:^|[\s"'/\\])(?:skill-context(?:@[^\s"']+)?|skill_context)"""
-    r"""(?:\.exe)?(?=$|[\s"'])"""
+_WORD = r"""[^\s;&|<>()`]+"""
+_MARKER = (
+    r"""["']?(?:[^\s"';&|<>()`]*[/\\])?"""
+    r"""(?:skill-context(?:@[^\s"';&|<>()`]+)?|skill_context)(?:\.exe)?["']?"""
 )
+_LAUNCHER = re.compile(rf"^\s*(?:{_WORD}\s+)*?{_MARKER}\s*$")
 _OWN_HOOK = re.compile(
-    _LAUNCHER.pattern + r""".*\shook --harness (?:claude|codex|copilot)(?:\s|$)"""
+    rf"^\s*(?:{_WORD}\s+)*?{_MARKER}\s+hook --harness (?:claude|codex|copilot)"
+    r"(?:\s+--event\s+\w+)?\s*$"
 )
 
 
 def is_own(command: object) -> bool:
     """Whether a configured hook command is one skill-context installed.
 
-    The launcher must name `skill-context` (optionally `@version`) or the
-    `skill_context` module as a whole word, followed by `hook --harness`.
+    The whole command must be a plain launcher (no shell operators) ending in
+    `skill-context` (optionally `@version`) or the `skill_context` module,
+    then `hook --harness <name>` and an optional `--event`.
     """
-    return isinstance(command, str) and _OWN_HOOK.search(command) is not None
+    return isinstance(command, str) and _OWN_HOOK.match(command) is not None
 
 
 def is_launcher(base: str) -> bool:
-    """Whether a launcher names skill-context, so its hooks can be found again."""
-    return _LAUNCHER.search(base) is not None
+    """Whether a launcher ends in skill-context, so its hooks can be found again."""
+    return _LAUNCHER.match(base) is not None
 
 
 def registrations(target: Target, base: str) -> tuple[Registration, ...]:

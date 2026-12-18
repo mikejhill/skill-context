@@ -62,7 +62,8 @@ class Installer:
             return Change(target, path, "not installed")
         strip = strip_copilot if target is Target.COPILOT else strip_grouped
         remaining = strip(data, path)
-        if target is Target.COPILOT and set(remaining) <= {"version"}:
+        standalone = not path.is_symlink()
+        if target is Target.COPILOT and standalone and set(remaining) <= {"version"}:
             path.unlink()
         else:
             save(path, remaining)

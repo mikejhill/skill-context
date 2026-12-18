@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -162,17 +163,41 @@ class ContextBuilder:
         if not isinstance(value, Mapping):
             self._error(f"'{key}' must be a mapping")
             return {}
-        return {str(k): _plain(v) for k, v in value.items()}
+        try:
+            return _Plain().mapping(value)
+        except ValueError as err:
+            self._error(f"'{key}' {err}")
+            return {}
 
 
-def _plain(value: object) -> object:
-    """Turn YAML values into JSON-compatible ones: string keys, ISO dates."""
-    if isinstance(value, Mapping):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, list | tuple | set):
-        return [_plain(v) for v in value]
-    if isinstance(value, date | datetime):
-        return value.isoformat()
-    if value is None or isinstance(value, str | int | float | bool):
-        return value
-    return str(value)
+MAX_METADATA_DEPTH = 32
+MAX_METADATA_NODES = 10_000
+
+
+class _Plain:
+    """Copy YAML metadata into JSON-compatible values, refusing cycles and bombs."""
+
+    def __init__(self) -> None:
+        self._nodes = 0
+
+    def mapping(
+        self, value: Mapping[object, object], depth: int = 0
+    ) -> dict[str, object]:
+        """Copy a mapping, with string keys."""
+        return {str(k): self.copy(v, depth + 1) for k, v in value.items()}
+
+    def copy(self, value: object, depth: int = 0) -> object:
+        self._nodes += 1
+        if depth > MAX_METADATA_DEPTH or self._nodes > MAX_METADATA_NODES:
+            raise ValueError("is nested too deeply, cyclic, or too large")
+        if isinstance(value, Mapping):
+            return self.mapping(value, depth)
+        if isinstance(value, list | tuple | set):
+            return [self.copy(v, depth + 1) for v in value]
+        if isinstance(value, date | datetime):
+            return value.isoformat()
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
+        if value is None or isinstance(value, str | int | float | bool):
+            return value
+        return str(value)

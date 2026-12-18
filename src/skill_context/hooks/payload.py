@@ -71,7 +71,6 @@ _SHELL = re.compile(
     r"""(?:\s+[-/]\w+)*\s+""",
     re.IGNORECASE,
 )
-_SEGMENTS = re.compile(r"&&|\|\||[;|\n]")
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 _DOLLAR_MENTION = re.compile(rf"(?<![\w$])\$({_NAME})")
 _SLASH_COMMAND = re.compile(rf"^\s*/((?:{_NAME}:)?{_NAME})(?=\s|$)")
@@ -109,11 +108,35 @@ def skills_in_command(command: str) -> tuple[str, ...]:
     listing, staging, or diffing a skill file does not.
     """
     found: list[str] = []
-    for segment in _SEGMENTS.split(_SHELL.sub("", command.strip(), count=1)):
-        words = segment.strip().strip("\"'").lstrip("&").split(maxsplit=1)
+    inner = _SHELL.sub("", command.strip(), count=1)
+    if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'":
+        inner = inner[1:-1]
+    for segment in _segments(inner):
+        words = segment.strip().lstrip("&").split(maxsplit=1)
         if len(words) == 2 and _reader(words[0]):  # noqa: PLR2004 - reader and args
             found.extend(_SKILL_FILE.findall(words[1]))
     return _unique(found)
+
+
+def _segments(command: str) -> list[str]:
+    """Split on `;`, `|`, `&&`, `||`, and newlines outside quotes."""
+    segments: list[str] = []
+    current: list[str] = []
+    quote = ""
+    for char in command:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in ";|\n" or (char == "&" and current[-1:] == ["&"]):
+            if char == "&":
+                current.pop()
+            segments.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    segments.append("".join(current))
+    return segments
 
 
 def _reader(word: str) -> bool:

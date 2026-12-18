@@ -67,6 +67,7 @@ class TestLedger:
         ledger.reset("s")
         assert ledger.recorded("s") == {}
         ledger.reset("never")
+        Ledger(tmp_path / "missing").reset("s")
 
     def test_corrupt_records_count_as_empty(self, tmp_path: Path) -> None:
         ledger = Ledger(tmp_path)

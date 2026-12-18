@@ -126,6 +126,9 @@ class TestCodex:
             ("bash -lc 'cat skills/a/SKILL.md'", ("a",)),
             ("pwsh -NoProfile -Command Get-Content skills/a/SKILL.md", ("a",)),
             ("& /usr/bin/cat skills/a/SKILL.md", ("a",)),
+            ('echo "example; cat skills/a/SKILL.md"', ()),
+            ("git commit -m 'docs\n\ncat skills/a/SKILL.md'", ()),
+            ("cat 'skills/a/SKILL.md' && echo 'a|b'", ("a",)),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:

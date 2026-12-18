@@ -84,7 +84,10 @@ class Ledger:
 
     def reset(self, session_id: str) -> None:
         """Forget the session's injections, after the conversation lost them."""
-        self._file(session_id).unlink(missing_ok=True)
+        if not self._folder.is_dir():
+            return
+        with self._lock(session_id):
+            self._file(session_id).unlink(missing_ok=True)
 
     def _write(self, session_id: str, data: Mapping[str, str]) -> None:
         handle, temp = tempfile.mkstemp(dir=self._folder, suffix=".tmp")
