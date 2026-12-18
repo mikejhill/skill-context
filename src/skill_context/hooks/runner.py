@@ -93,9 +93,11 @@ class HookRunner:
                 tail = contexts[start:]
                 rendered = render(skill, tail, harness=harness.value)
                 blocks.append(rendered.text)
-                included = {id(c) for c in rendered.included}
+                # Only a full body counts as delivered: a context shown as a
+                # header, a name, or a count is retried once the stack changes.
+                complete = {id(c) for c in rendered.complete}
                 for c in tail:
-                    omitted = id(c) not in included
+                    omitted = id(c) not in complete
                     seen[_key(agent, c)] = _Entry(
                         counter.next(), omitted, fingerprint(c)
                     ).dump()

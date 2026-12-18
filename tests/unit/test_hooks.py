@@ -304,6 +304,21 @@ class TestRunner:
         out = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
         assert "body" in self.context_of(out)
 
+    def test_shrunken_body_is_sent_in_full_once_room_frees(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.context("home", "far.md", "name: far\nskills: s", "far body " * 400)
+        near = ws.context("repo", "near.md", "name: near\nskills: s", "n" * 6000)
+        first = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "far body far body" not in first
+        near.unlink()
+        second = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "far body far body" in second
+
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner
     ) -> None:

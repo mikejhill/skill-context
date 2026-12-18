@@ -142,3 +142,11 @@ def test_omitted_note_names_the_pinned_launcher(monkeypatch: Any) -> None:  # no
     assert "uvx" not in draw("s", contexts, limit=2000)
     monkeypatch.setattr("skill_context.contexts.render.VERSION", "1.2.3")
     assert "`uvx skill-context@1.2.3`" in draw("s", contexts, limit=2000)
+
+
+def test_complete_lists_only_full_bodies() -> None:
+    far, near = context("far", "f" * 5000), context("near", "n" * 5000)
+    rendered = render("s", [far, near], limit=8192)
+    assert rendered.included == (far, near)
+    assert rendered.complete == (near,)
+    assert render("s", [context("a", "x" * 100)], limit=10).complete == ()

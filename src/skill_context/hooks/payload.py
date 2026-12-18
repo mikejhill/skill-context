@@ -74,6 +74,7 @@ _SHELL = re.compile(
     r"""(?:\s+[-/]\w+)*\s+""",
     re.IGNORECASE,
 )
+_SHELLS = frozenset({"bash", "sh", "zsh", "pwsh", "powershell", "cmd"})
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 _DOLLAR_MENTION = re.compile(rf"(?<![\w$])\$({_NAME})")
 _SLASH_COMMAND = re.compile(rf"^\s*/((?:{_NAME}:)?{_NAME})(?=\s|$)")
@@ -142,6 +143,22 @@ def _segments(command: str) -> list[str]:
     return segments
 
 
+def _from_argv(argv: list[str]) -> str:
+    """One command line from an argument array, keeping each argument whole.
+
+    A shell invocation (`pwsh -Command <script>`, `bash -lc <script>`) yields
+    its script, so a shell path with spaces cannot hide the read.
+    """
+    if len(argv) > 1 and _is_shell(argv[0]):
+        return argv[-1]
+    return " ".join(f'"{part}"' if " " in part else part for part in argv)
+
+
+def _is_shell(word: str) -> bool:
+    name = word.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    return name.removesuffix(".exe") in _SHELLS
+
+
 def _reader(word: str) -> bool:
     name = word.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].casefold()
     return name.removesuffix(".exe") in _READERS
@@ -164,7 +181,7 @@ def _codex(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:
     if event in {"PreToolUse", "PostToolUse"}:
         command = _mapping(payload.get("tool_input")).get("command")
         if isinstance(command, list):
-            command = " ".join(str(part) for part in command)
+            command = _from_argv([str(part) for part in command])
         found = skills_in_command(command) if isinstance(command, str) else ()
         return HookEvent(event, cwd, session, skills=found)
     if event == "UserPromptSubmit":

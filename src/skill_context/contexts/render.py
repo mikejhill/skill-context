@@ -75,10 +75,11 @@ def _size(text: str) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Rendered:
-    """A rendered block and the contexts it names (fully or in part)."""
+    """A rendered block, the contexts it names, and those it shows in full."""
 
     text: str
     included: tuple[ContextFile, ...]
+    complete: tuple[ContextFile, ...] = ()
 
 
 _DROPPED = 3
@@ -138,7 +139,10 @@ def render(
     if dropped:
         sections.append(_omitted_note(skill, dropped, harness))
     text = "\n\n".join([marker(skill), *sections])
-    if _size(text) > limit:
+    truncated = _size(text) > limit
+    if truncated:
         text = text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
-    included = tuple(c for c, lv in zip(contexts, levels, strict=True) if lv < _DROPPED)
-    return Rendered(text, included)
+    paired = list(zip(contexts, levels, strict=True))
+    included = tuple(c for c, lv in paired if lv < _DROPPED)
+    complete = () if truncated else tuple(c for c, lv in paired if lv == 0)
+    return Rendered(text, included, complete)

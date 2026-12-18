@@ -151,6 +151,25 @@ class TestCodex:
         hook = parse(Harness.CODEX, {"hook_event_name": "PostToolUse"}, CWD)
         assert hook.skills == ()
 
+    @pytest.mark.parametrize(
+        ("argv", "skills"),
+        [
+            (
+                [
+                    "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+                    "-Command",
+                    "Get-Content .agents/skills/java/SKILL.md",
+                ],
+                ("java",),
+            ),
+            (["cat", "C:/My Skills/skills/b/SKILL.md"], ("b",)),
+            (["git", "add", "skills/c/SKILL.md"], ()),
+        ],
+    )
+    def test_argument_arrays(self, argv: list[str], skills: tuple[str, ...]) -> None:
+        payload = {"hook_event_name": "PostToolUse", "tool_input": {"command": argv}}
+        assert parse(Harness.CODEX, payload, CWD).skills == skills
+
     def test_tool_input_as_json_text(self) -> None:
         hook = parse(
             Harness.CODEX,
