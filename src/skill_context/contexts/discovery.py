@@ -130,7 +130,7 @@ class Scanner:
         # Match the entry's exact spelling, so a loose `context.md` is not a
         # bundle on a case-insensitive file system either.
         if depth > 0 and any(e.name == BUNDLE_ENTRY and e.is_file() for e in entries):
-            self._read_bundle(folder)
+            self._read_bundle(folder, depth)
             return
         for entry in entries:
             if entry.name.startswith("."):
@@ -150,7 +150,7 @@ class Scanner:
             return
         self._add(ContextBuilder(path, self._root).build(document))
 
-    def _read_bundle(self, folder: Path) -> None:
+    def _read_bundle(self, folder: Path, depth: int) -> None:
         path = folder / BUNDLE_ENTRY
         if self._outside(path):
             return
@@ -161,7 +161,9 @@ class Scanner:
             self._problems.append(Problem(path, "bundle entry has no frontmatter"))
             return
         bundled = tuple(
-            f for f in _bundled_files(folder) if not self._outside(folder / f)
+            f
+            for f in _bundled_files(folder, MAX_DEPTH - depth, self._problems)
+            if not self._outside(folder / f)
         )
         self._add(ContextBuilder(path, self._root).build(document, bundled))
 
@@ -202,11 +204,25 @@ def _looks_declared(text: str) -> bool:
     return bool(_NAME_KEY.search(head) and _SKILLS_KEY.search(head))
 
 
-def _bundled_files(folder: Path) -> tuple[str, ...]:
+def _bundled_files(
+    folder: Path, budget: int, problems: list[Problem]
+) -> tuple[str, ...]:
+    """Files under a bundle, at most `budget` folders below it."""
     files: list[str] = []
     for current, dirs, names in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         base = Path(current)
+        kept = sorted(d for d in dirs if not d.startswith("."))
+        if len(base.relative_to(folder).parts) >= budget:
+            problems.extend(
+                Problem(
+                    base / d,
+                    f"nested deeper than {MAX_DEPTH} folders; not searched",
+                    Severity.WARNING,
+                )
+                for d in kept
+            )
+            kept = []
+        dirs[:] = kept
         for name in sorted(names):
             if name.startswith("."):
                 continue

@@ -62,7 +62,28 @@ def split(text: str) -> Document:
         raise ContextFileError(f"frontmatter is not valid YAML: {err}") from err
     if not isinstance(data, Mapping):
         raise ContextFileError("frontmatter must be a YAML mapping")
+    _require_encodable(data)
     return Document(data, body)
+
+
+def _require_encodable(data: object) -> None:
+    """Reject text no UTF-8 output can hold: YAML escapes can spell lone surrogates."""
+    pending, visited = [data], set[int]()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as err:
+                msg = f"frontmatter has text that is not valid Unicode: {err}"
+                raise ContextFileError(msg) from err
+        elif isinstance(item, Mapping | list | tuple | set) and id(item) not in visited:
+            visited.add(id(item))
+            if isinstance(item, Mapping):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            else:
+                pending.extend(item)
 
 
 def declares_context(frontmatter: Mapping[str, object] | None) -> bool:

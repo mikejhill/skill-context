@@ -80,13 +80,8 @@ class HookRunner:
             seen = dict(recorded)
             counter = _Counter(seen, agent)
             for skill, contexts in found:
-                stack_key, stack = _stack_key(agent, skill), _stack(contexts)
-                start = _first_stale(
-                    seen, agent, contexts, same_stack=seen.get(stack_key) == stack
-                )
-                # Recorded even when empty, so a stack that empties and comes
-                # back counts as changed.
-                seen[stack_key] = stack
+                stack = _stack(contexts)
+                start = _first_stale(seen, agent, contexts, stack)
                 if start is None:
                     continue
                 # Nearer contexts refine farther ones, so everything nearer than
@@ -94,13 +89,13 @@ class HookRunner:
                 tail = contexts[start:]
                 rendered = render(skill, tail, harness=harness.value)
                 blocks.append(rendered.text)
-                # Only a full body counts as delivered: a context shown as a
-                # header, a name, or a count is retried once the stack changes.
+                # A context shown only as a header, a name, or a count is current
+                # only for the stack that shortened it.
                 complete = {id(c) for c in rendered.complete}
                 for c in tail:
-                    omitted = id(c) not in complete
+                    shortened = "" if id(c) in complete else stack
                     seen[_key(agent, c)] = _Entry(
-                        counter.next(), omitted, fingerprint(c)
+                        counter.next(), fingerprint(c), shortened
                     ).dump()
             counter.save()
             return {k: v for k, v in seen.items() if recorded.get(k) != v}
@@ -114,24 +109,26 @@ class HookRunner:
 
 @dataclass(frozen=True, slots=True)
 class _Entry:
-    """When a context last entered the conversation, and in which version."""
+    """When a context last entered the conversation, and in which version.
+
+    `shortened` names the stack whose size limit cut the body short, or is
+    empty when the full body was sent.
+    """
 
     order: int
-    omitted: bool
     fingerprint: str
+    shortened: str
 
     def dump(self) -> str:
-        return (
-            f"{self.order}:{'omitted' if self.omitted else 'sent'}:{self.fingerprint}"
-        )
+        return f"{self.order}:{self.fingerprint}:{self.shortened}"
 
     @staticmethod
     def load(value: str | None) -> _Entry | None:
         order, _, rest = (value or "").partition(":")
-        state, _, mark = rest.partition(":")
-        if not order.isdigit() or state not in {"sent", "omitted"} or not mark:
+        mark, sep, shortened = rest.partition(":")
+        if not order.isdigit() or not mark or not sep:
             return None
-        return _Entry(int(order), state == "omitted", mark)
+        return _Entry(int(order), mark, shortened)
 
 
 class _Counter:
@@ -156,14 +153,13 @@ def _first_stale(
     seen: Mapping[str, str],
     agent: str,
     contexts: Sequence[ContextFile],
-    *,
-    same_stack: bool,
+    stack: str,
 ) -> int | None:
     """The first context the conversation lacks, or holds before a farther one.
 
-    A context is current when its last injection for this name was this
-    version (or it was left out for size from this same stack) and came after
-    every farther context in the stack.
+    A context is current when its last injection under its name was this
+    version, in full or shortened by this same stack, and came after every
+    farther context in the stack.
     """
     latest = 0
     for index, context in enumerate(contexts):
@@ -171,7 +167,7 @@ def _first_stale(
         if (
             entry is None
             or entry.fingerprint != fingerprint(context)
-            or (entry.omitted and not same_stack)
+            or entry.shortened not in {"", stack}
             or entry.order <= latest
         ):
             return index
@@ -183,10 +179,6 @@ def _key(agent: str, context: ContextFile) -> str:
     # By name: a same-name context from another folder replaces this one in
     # the conversation, so switching back must send this one again.
     return f"{agent}\0context\0{context.name}"
-
-
-def _stack_key(agent: str, skill: str) -> str:
-    return f"{agent}\0skill\0{skill}"
 
 
 def _stack(contexts: Sequence[ContextFile]) -> str:

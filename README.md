@@ -115,8 +115,8 @@ record.
 
 A block is capped at 8 KB: past that, the farthest contexts shrink first, to
 a header, then to their name and file, then to a count of omitted contexts.
-A context shortened or omitted for size is sent again once the skill's set
-of contexts changes.
+A context shortened or omitted for size counts as delivered only for that
+same set of contexts; any other set sends it again.
 
 ## Commands
 

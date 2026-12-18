@@ -319,22 +319,18 @@ class TestRunner:
         )
         assert "far body far body" in second
 
-    def test_stack_that_empties_and_returns_is_resent(
+    def test_body_shortened_for_one_skill_is_sent_in_full_for_another(
         self, ws: Workspace, runner: HookRunner
     ) -> None:
-        for i in range(30):
-            ws.context("home", f"c{i:02}.md", f"name: c{i:02}\nskills: s", "x" * 600)
-        folder = ws.home / ".agents/context"
-        moved = ws.root / "moved"
+        ws.context("home", "x.md", "name: x\nskills: [a, b]", "x body " * 400)
+        ws.context("repo", "y.md", "name: y\nskills: b", "y" * 6000)
 
-        def load() -> str:
-            return runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        def load(skill: str) -> str:
+            out = runner.run(Harness.CLAUDE, claude_skill(skill, ws.repo), ws.repo)
+            return self.context_of(out)
 
-        assert "omitted" in self.context_of(load())
-        folder.rename(moved)
-        assert load() == ""
-        moved.rename(folder)
-        assert "omitted" in self.context_of(load())
+        assert "x body x body" not in load("b")
+        assert "x body x body" in load("a")
 
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner

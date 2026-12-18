@@ -120,6 +120,19 @@ class TestScan:
         assert problem.severity is Severity.WARNING
         assert "not searched" in problem.message
 
+    def test_bundles_stop_at_the_depth_limit(self, ws: Workspace) -> None:
+        ws.context("home", "org/b/CONTEXT.md", "name: b\nskills: s")
+        ok = "/".join(f"d{i}" for i in range(MAX_DEPTH - 3))
+        ws.write(f"home/.agents/context/org/b/{ok}/fine.md", "x")
+        deep = "/".join(f"d{i}" for i in range(MAX_DEPTH))
+        ws.write(f"home/.agents/context/org/b/{deep}/far.md", "x")
+        catalog = discover(ws.repo, ws.home)
+        (context,) = catalog.contexts
+        assert f"{ok}/fine.md" in context.bundled_files
+        assert all("far.md" not in f for f in context.bundled_files)
+        (problem,) = catalog.problems
+        assert "not searched" in problem.message
+
     def test_notes_with_a_rule_are_not_problems(self, ws: Workspace) -> None:
         ws.write("home/.agents/context/notes.md", "---\nA rule, then notes.\n")
         ws.write("home/.agents/context/list.md", "---\n- a\n---\n")

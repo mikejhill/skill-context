@@ -57,6 +57,22 @@ class TestSplit:
         with pytest.raises(ContextFileError):
             split(text)
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '---\nname: x\ndescription: "\\uD800"\n---\n',
+            '---\nname: x\nmetadata: {"\\uDC00": 1}\n---\n',
+            '---\nname: x\nmetadata: [[ok, "\\uD800"]]\n---\n',
+        ],
+    )
+    def test_lone_surrogates_are_file_errors(self, text: str) -> None:
+        with pytest.raises(ContextFileError, match="not valid Unicode"):
+            split(text)
+
+    def test_self_referencing_metadata_is_walked_once(self) -> None:
+        document = split("---\nmetadata: &a [*a, x]\n---\n")
+        assert document.frontmatter is not None
+
     def test_empty_file(self) -> None:
         assert split("").frontmatter is None
 
