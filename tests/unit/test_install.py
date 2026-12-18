@@ -210,6 +210,16 @@ class TestConfig:
             {"type": "command", "powershell": "Write-Host hi"}
         ]
 
+    def test_copilot_quoted_launcher_uses_the_call_operator(self) -> None:
+        base = '"C:/Program Files/sc/skill-context.exe"'
+        items = registrations(Target.COPILOT, base)
+        added: Any = add_copilot({}, Path("c"), items)
+        entry = added["hooks"]["postToolUse"][0]
+        assert entry["bash"].startswith(base)
+        assert entry["powershell"] == f"& {entry['bash']}"
+        assert is_own(entry["powershell"])
+        assert strip_copilot(added, Path("c")).get("hooks") in ({}, None)
+
     def test_copilot_keeps_a_users_windows_override(self) -> None:
         own = f"{BASE} hook --harness copilot --event postToolUse"
         mixed = {"type": "command", "bash": own, "windows": "user.cmd"}

@@ -179,6 +179,10 @@ class TestCommands:
         monkeypatch.setattr("skill_context.cli.discover", stop)
         assert run(ws, "list").code == 130
 
+    def test_unusable_cwd(self, ws: Workspace) -> None:
+        assert run(ws, "hook", "--harness", "claude", "--cwd", "a\0b").code == 0
+        assert run(ws, "list", "--cwd", "a\0b").code == 2
+
     def test_interrupted_hook_exits_0(
         self, ws: Workspace, monkeypatch: pytest.MonkeyPatch
     ) -> None:

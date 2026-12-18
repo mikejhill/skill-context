@@ -160,6 +160,11 @@ def strip_copilot(data: JsonObject, path: Path) -> JsonObject:
     return result
 
 
+def powershell_command(command: str) -> str:
+    """`command` for PowerShell: a quoted program needs the `&` call operator."""
+    return f"& {command}" if command.startswith(("'", '"')) else command
+
+
 def add_copilot(
     data: JsonObject, path: Path, items: tuple[Registration, ...]
 ) -> JsonObject:
@@ -171,7 +176,7 @@ def add_copilot(
         entry: JsonObject = {
             "type": "command",
             "bash": item.command,
-            "powershell": item.command,
+            "powershell": powershell_command(item.command),
             "timeoutSec": TIMEOUT_SECONDS,
         }
         if item.matcher is not None:

@@ -76,21 +76,31 @@ class HookRunner:
         agent = hook.agent_id or ""
 
         def choose(recorded: Mapping[str, str]) -> dict[str, str]:
-            """Render each skill whose matching stack changed; record the stacks."""
-            delivered: dict[str, str] = {}
+            """Render what this agent has not seen; record what each block held."""
+            seen = dict(recorded)
             for skill, contexts in found:
-                if not contexts:
+                stack_key, stack = _stack_key(agent, skill), _stack(contexts)
+                same_stack = seen.get(stack_key) == stack
+                fresh = [
+                    i
+                    for i, c in enumerate(contexts)
+                    if not _delivered(
+                        seen.get(_key(agent, c)), c, same_stack=same_stack
+                    )
+                ]
+                if contexts:
+                    seen[stack_key] = stack
+                if not fresh:
                     continue
-                # Contexts layer, so a change to any resends the whole stack and
-                # a nearer context is never read without the one it refines. The
-                # stack's fingerprint covers contexts the size limit dropped, so
-                # an unchanged oversized stack is not sent again.
-                key, stack = _key(agent, skill), _stack(contexts)
-                if recorded.get(key) == stack:
-                    continue
-                blocks.append(render(skill, contexts, harness=harness.value).text)
-                delivered[key] = stack
-            return delivered
+                # Contexts are farthest first and nearer ones refine farther
+                # ones, so resend everything nearer than the first change.
+                rendered = render(skill, contexts[fresh[0] :], harness=harness.value)
+                blocks.append(rendered.text)
+                included = {id(c) for c in rendered.included}
+                for c in contexts[fresh[0] :]:
+                    mark = "" if id(c) in included else _OMITTED
+                    seen[_key(agent, c)] = mark + fingerprint(c)
+            return {k: v for k, v in seen.items() if recorded.get(k) != v}
 
         if hook.session_id is None:
             choose({})
@@ -99,10 +109,23 @@ class HookRunner:
         return "\n\n".join(blocks)
 
 
-def _key(agent: str, skill: str) -> str:
-    return f"{agent}\0{skill}"
+_OMITTED = "omitted:"
+
+
+def _key(agent: str, context: ContextFile) -> str:
+    return f"{agent}\0{context.path}"
+
+
+def _stack_key(agent: str, skill: str) -> str:
+    return f"{agent}\0skill\0{skill}"
 
 
 def _stack(contexts: Sequence[ContextFile]) -> str:
-    joined = "\0".join(f"{c.name}\0{fingerprint(c)}" for c in contexts)
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+    joined = "\0".join(f"{c.path}\0{fingerprint(c)}" for c in contexts)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
+
+
+def _delivered(value: str | None, context: ContextFile, *, same_stack: bool) -> bool:
+    """Seen as is, or left out for size from a stack that has not changed since."""
+    current = fingerprint(context)
+    return value == current or (same_stack and value == _OMITTED + current)

@@ -198,8 +198,10 @@ class TestRunner:
         assert (
             runner.run(Harness.CLAUDE, claude_skill("java-a", ws.repo), ws.repo) == ""
         )
-        other = runner.run(Harness.CLAUDE, claude_skill("java-b", ws.repo), ws.repo)
-        assert "Skill context for java-b" in self.context_of(other)
+        # The shared context is already in the conversation.
+        assert (
+            runner.run(Harness.CLAUDE, claude_skill("java-b", ws.repo), ws.repo) == ""
+        )
 
     def test_switching_back_to_an_earlier_version_injects_it(
         self, ws: Workspace, runner: HookRunner
@@ -229,6 +231,23 @@ class TestRunner:
         )
         assert "omitted" in first
         assert runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo) == ""
+
+    def test_shared_context_once_per_prompt(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        ws.skill("a")
+        ws.skill("b")
+        ws.context("home", "all.md", "name: all\nskills: '*'", "shared body")
+        prompt = json.dumps(
+            {
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "s",
+                "prompt": "use $a and $b",
+                "cwd": str(ws.repo),
+            }
+        )
+        out = self.context_of(runner.run(Harness.CODEX, prompt, ws.repo))
+        assert out.count("shared body") == 1
 
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner

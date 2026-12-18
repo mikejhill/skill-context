@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,6 +29,10 @@ if TYPE_CHECKING:
 CONTEXT_DIR = Path(".agents") / "context"
 BUNDLE_ENTRY = "CONTEXT.md"
 MAX_DEPTH = 8
+# Top-level `name:` and `skills:` keys: a loose file whose frontmatter fails to
+# parse is reported only when it was evidently meant to be a context.
+_NAME_KEY = re.compile(r"^name[ \t]*:", re.MULTILINE)
+_SKILLS_KEY = re.compile(r"^skills[ \t]*:", re.MULTILINE)
 MAX_BUNDLED_FILES = 200
 
 
@@ -131,7 +136,7 @@ class Scanner:
                 self._read_single(entry)
 
     def _read_single(self, path: Path) -> None:
-        document = self._load(path)
+        document = self._load(path, loose=True)
         if document is None or not declares_context(document.frontmatter):
             return
         self._add(ContextBuilder(path, self._root).build(document))
@@ -151,13 +156,18 @@ class Scanner:
         )
         self._add(ContextBuilder(path, self._root).build(document, bundled))
 
-    def _load(self, path: Path) -> Document | None:
+    def _load(self, path: Path, *, loose: bool = False) -> Document | None:
+        """Read and split a file; a loose file reports only if it looks declared."""
         try:
-            return split(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as err:
             self._problems.append(Problem(path, f"cannot read file: {err}"))
+            return None
+        try:
+            return split(text)
         except ContextFileError as err:
-            self._problems.append(Problem(path, str(err)))
+            if not loose or (_NAME_KEY.search(text) and _SKILLS_KEY.search(text)):
+                self._problems.append(Problem(path, str(err)))
         return None
 
     def _add(self, parsed: Parsed) -> None:

@@ -47,8 +47,9 @@ _LAUNCHERS = (
 )
 _LAUNCHER = "(?:" + "|".join(_LAUNCHERS) + ")"
 _LAUNCHER_ONLY = re.compile(rf"[ \t]*{_LAUNCHER}[ \t]*")
+# PowerShell needs `& ` before a quoted program, so it may lead a hook command.
 _OWN_HOOK = re.compile(
-    rf"[ \t]*{_LAUNCHER}[ \t]+hook --harness (?:claude|codex|copilot)"
+    rf"[ \t]*(?:&[ \t]+)?{_LAUNCHER}[ \t]+hook --harness (?:claude|codex|copilot)"
     r"(?: --event [A-Za-z]+)?[ \t]*"
 )
 

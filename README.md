@@ -57,7 +57,9 @@ files from another one. Links in `~/.agents/context/` may point anywhere.
 A context is either:
 
 - **A single file**: any `.md` file whose frontmatter has `name` and `skills`.
-  Other Markdown files are ignored, so notes and READMEs can sit beside them.
+  Other Markdown files are ignored, so notes and READMEs can sit beside them;
+  frontmatter that fails to parse is reported only when it has top-level
+  `name:` and `skills:` lines.
 - **A bundle**: a folder with a `CONTEXT.md`, spelled in exactly that case.
   Other files in the folder are listed as bundled files for progressive
   disclosure; the agent reads them only when the body links to them. The walk
@@ -102,8 +104,11 @@ Bundled files: references/modules.md
 The root package is `com.acme`. ...
 ```
 
-Each context is injected once per session; a changed context is injected
-again, and compaction or `/clear` resets the record. A block is capped at
+Each context is injected once per session and agent, even when several
+skills share it; a changed context is injected again with every nearer
+context after it, and compaction or `/clear` resets the record. A context
+omitted for size is offered again once the skill's set of contexts changes.
+A block is capped at
 8 KB: past that, the farthest contexts shrink first, to a header, then to
 their name and file, then to a count of omitted contexts.
 

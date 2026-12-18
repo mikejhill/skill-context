@@ -125,10 +125,15 @@ class CommandLine:
         args = CommandLine.parser().parse_args(list(argv))
         given = getattr(args, "cwd", None)
         folder = (cwd / given) if given is not None else cwd
+        try:
+            resolved = folder.resolve()
+        except (OSError, ValueError, RuntimeError) as err:
+            msg = f"cannot use folder {given!r}: {err}"
+            raise UsageError(msg) from err
         harness = getattr(args, "harness", None)
         return Invocation(
             command=args.command,
-            cwd=folder.resolve(),
+            cwd=resolved,
             skill=getattr(args, "skill", None),
             harness=harness if isinstance(harness, str) else None,
             event=getattr(args, "event", None),
