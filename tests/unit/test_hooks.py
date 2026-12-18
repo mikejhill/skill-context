@@ -332,6 +332,16 @@ class TestRunner:
         assert "x body x body" not in load("b")
         assert "x body x body" in load("a")
 
+    def test_problems_are_logged_not_printed(
+        self, ws: Workspace, runner: HookRunner, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        ws.write("home/.agents/context/bad.md", "---\nname: [x\nskills: s\n---\n")
+        ws.context("home", "j.md", "name: j\nskills: s", "body")
+        out = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        assert "body" in self.context_of(out)
+        assert "bad.md" in caplog.text
+        assert "not valid YAML" in caplog.text
+
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner
     ) -> None:

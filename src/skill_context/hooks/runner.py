@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -14,6 +15,8 @@ from skill_context.contexts.resolve import Request, resolve
 from skill_context.hooks.installed import is_installed, skill_folders
 from skill_context.hooks.output import hook_output
 from skill_context.hooks.payload import parse
+
+LOG = logging.getLogger("skill_context")
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -60,6 +63,9 @@ class HookRunner:
         self, harness: Harness, hook: HookEvent, skills: tuple[str, ...]
     ) -> str:
         catalog = discover(hook.cwd, self.home)
+        for problem in catalog.problems:
+            # stderr only: the harness reads stdout, and a hook never fails.
+            LOG.warning("%s: %s", problem.path, problem.message)
         found = [
             (
                 skill,

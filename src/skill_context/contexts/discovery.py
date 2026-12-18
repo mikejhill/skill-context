@@ -235,15 +235,19 @@ def _bundled_files(
     return tuple(sorted(files)[:MAX_BUNDLED_FILES])
 
 
+def _strictly_inside(path: Path, anchor: Path) -> bool:
+    """Whether `path` resolves below `anchor`, never to it or above it."""
+    resolved, base = path.resolve(), anchor.resolve()
+    return resolved != base and resolved.is_relative_to(base)
+
+
 def discover(cwd: Path, home: Path) -> Catalog:
     """Scan every root that applies to `cwd`."""
     contexts: list[ContextFile] = []
     problems: list[Problem] = []
     roots: list[ContextRoot] = []
     for root in find_roots(cwd, home):
-        if root.confined and not root.path.resolve().is_relative_to(
-            root.anchor.resolve()
-        ):
+        if root.confined and not _strictly_inside(root.path, root.anchor):
             problems.append(
                 Problem(
                     root.path,

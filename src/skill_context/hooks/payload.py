@@ -104,8 +104,13 @@ def _cwd(payload: Mapping[str, object], fallback: Path) -> Path:
         return fallback
     # A relative cwd resolves against the hook's own folder; an absolute one,
     # in either platform's form, stands as given.
-    absolute = Path(value).is_absolute() or PureWindowsPath(value).is_absolute()
-    return Path(value) if absolute else fallback / value
+    if PureWindowsPath(value).is_absolute() and not Path(value).is_absolute():
+        return Path(value)  # another platform's path, as recorded; keep it
+    path = Path(value) if Path(value).is_absolute() else fallback / value
+    try:
+        return path.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return path
 
 
 def _unique(items: list[str]) -> tuple[str, ...]:

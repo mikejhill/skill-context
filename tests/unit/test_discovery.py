@@ -192,6 +192,19 @@ class TestScan:
         assert [c.name for c in catalog.contexts] == ["loose"]
         assert any("links outside" in p.message for p in catalog.problems)
 
+    def test_project_root_linking_to_its_own_repo_is_ignored(
+        self, ws: Workspace
+    ) -> None:
+        ws.write("repo/notes.md", "---\nname: n\nskills: s\n---\n")
+        (ws.repo / ".agents").mkdir()
+        try:
+            (ws.repo / ".agents/context").symlink_to(ws.repo)
+        except OSError:
+            pytest.skip("this system does not allow symbolic links")
+        catalog = discover(ws.repo, ws.home)
+        assert catalog.contexts == ()
+        assert any("links outside" in p.message for p in catalog.problems)
+
     def test_project_root_linking_elsewhere_is_ignored(self, ws: Workspace) -> None:
         ws.context("other", "x.md", "name: x\nskills: s")
         try:

@@ -125,7 +125,7 @@ same set of contexts; any other set sends it again.
 | `resolve <skill> [--harness H] [--cwd D] [--json]` | Print what a skill load would receive |
 | `list [--json]` | Every context found, and whether it is active, replaced, or disabled |
 | `check [--json]` | Validate every context file; exits 1 on errors |
-| `hook --harness H [--event E]` | Answer a hook (JSON on stdin); never fails the harness |
+| `hook --harness H [--event E]` | Answer a hook (JSON on stdin); logs file problems to stderr and never fails the harness |
 | `install` / `uninstall [--harness ...]` | Register or remove the hooks |
 | `instruction` | Print the fallback instruction |
 | `doctor` | Show roots, installed hooks, and the session cache |

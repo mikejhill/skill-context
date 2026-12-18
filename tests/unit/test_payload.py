@@ -57,7 +57,18 @@ class TestRecorded:
 
 def test_relative_cwd_resolves_against_the_fallback() -> None:
     hook = parse(Harness.CLAUDE, {"hook_event_name": "Stop", "cwd": "src"}, CWD)
-    assert hook.cwd == CWD / "src"
+    assert hook.cwd == (CWD / "src").resolve()
+    up = parse(Harness.CLAUDE, {"hook_event_name": "Stop", "cwd": "a/../b"}, CWD)
+    assert up.cwd == (CWD / "b").resolve()
+
+
+def test_unresolvable_cwd_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: object, **__: object) -> Path:
+        raise OSError("loop")
+
+    monkeypatch.setattr(Path, "resolve", fail)
+    payload = {"hook_event_name": "Stop", "cwd": "sub"}
+    assert parse(Harness.CLAUDE, payload, CWD).cwd == CWD / "sub"
 
 
 class TestClaude:
