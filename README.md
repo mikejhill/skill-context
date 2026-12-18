@@ -58,7 +58,7 @@ A context is either:
 
 - **A single file**: any `.md` file whose frontmatter has `name` and `skills`.
   Other Markdown files are ignored, so notes and READMEs can sit beside them.
-- **A bundle**: a folder with a `CONTEXT.md`. Other files in the folder are
+- **A bundle**: a folder with a `CONTEXT.md`, spelled in exactly that case. Other files in the folder are
   listed as bundled files for progressive disclosure; the agent reads them only
   when the body links to them. The walk does not enter a bundle.
 

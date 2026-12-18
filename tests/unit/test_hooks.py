@@ -219,6 +219,17 @@ class TestRunner:
         again = runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
         assert "v2" in self.context_of(again)
 
+    def test_unchanged_oversized_stack_is_not_resent(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        for i in range(30):
+            ws.context("home", f"c{i:02}.md", f"name: c{i:02}\nskills: s", "x" * 600)
+        first = self.context_of(
+            runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+        )
+        assert "omitted" in first
+        assert runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo) == ""
+
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner
     ) -> None:

@@ -108,13 +108,15 @@ class Scanner:
         if real in self._visited or depth > MAX_DEPTH or self._outside(folder):
             return
         self._visited.add(real)
-        if depth > 0 and (folder / BUNDLE_ENTRY).is_file():
-            self._read_bundle(folder)
-            return
         try:
             entries = sorted(folder.iterdir(), key=lambda p: p.name)
         except OSError as err:
             self._problems.append(Problem(folder, f"cannot list folder: {err}"))
+            return
+        # Match the entry's exact spelling, so a loose `context.md` is not a
+        # bundle on a case-insensitive file system either.
+        if depth > 0 and any(e.name == BUNDLE_ENTRY and e.is_file() for e in entries):
+            self._read_bundle(folder)
             return
         for entry in entries:
             if entry.name.startswith("."):
@@ -144,7 +146,9 @@ class Scanner:
         if document.frontmatter is None:
             self._problems.append(Problem(path, "bundle entry has no frontmatter"))
             return
-        bundled = tuple(f for f in _bundled_files(folder) if self._inside(folder / f))
+        bundled = tuple(
+            f for f in _bundled_files(folder) if not self._outside(folder / f)
+        )
         self._add(ContextBuilder(path, self._root).build(document, bundled))
 
     def _load(self, path: Path) -> Document | None:

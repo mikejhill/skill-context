@@ -56,6 +56,12 @@ class TestScan:
         assert [c.name for c in catalog.contexts] == ["a"]
         assert catalog.problems == ()
 
+    def test_lower_case_context_file_is_not_a_bundle(self, ws: Workspace) -> None:
+        ws.context("home", "team/context.md", "name: lower\nskills: s")
+        ws.context("home", "team/other.md", "name: other\nskills: s")
+        names = sorted(c.name for c in discover(ws.repo, ws.home).contexts)
+        assert names == ["lower", "other"]
+
     def test_bundle_lists_its_files_and_stops_the_walk(self, ws: Workspace) -> None:
         ws.context("home", "org/jira/CONTEXT.md", "name: jira\nskills: s", "Body")
         ws.write("home/.agents/context/org/jira/references/fields.md", "x")
@@ -134,7 +140,7 @@ class TestScan:
         assert [c.name for c in catalog.contexts] == ["own"]
         assert catalog.contexts[0].bundled_files == ()
         assert all(p.severity is Severity.WARNING for p in catalog.problems)
-        assert len(catalog.problems) == 4
+        assert len(catalog.problems) == 5
 
     def test_project_root_linking_elsewhere_is_ignored(self, ws: Workspace) -> None:
         ws.context("other", "x.md", "name: x\nskills: s")

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -75,21 +76,20 @@ class HookRunner:
         agent = hook.agent_id or ""
 
         def choose(recorded: Mapping[str, str]) -> dict[str, str]:
-            """Render what changed; record only what the blocks name."""
+            """Render each skill whose matching stack changed; record the stacks."""
             delivered: dict[str, str] = {}
             for skill, contexts in found:
-                # Contexts layer: when any changed, resend the whole stack so a
-                # nearer context is never read without the one it refines.
-                if all(
-                    recorded.get(_key(agent, skill, c)) == fingerprint(c)
-                    for c in contexts
-                ):
+                if not contexts:
                     continue
-                rendered = render(skill, contexts, harness=harness.value)
-                blocks.append(rendered.text)
-                delivered.update(
-                    {_key(agent, skill, c): fingerprint(c) for c in rendered.included}
-                )
+                # Contexts layer, so a change to any resends the whole stack and
+                # a nearer context is never read without the one it refines. The
+                # stack's fingerprint covers contexts the size limit dropped, so
+                # an unchanged oversized stack is not sent again.
+                key, stack = _key(agent, skill), _stack(contexts)
+                if recorded.get(key) == stack:
+                    continue
+                blocks.append(render(skill, contexts, harness=harness.value).text)
+                delivered[key] = stack
             return delivered
 
         if hook.session_id is None:
@@ -99,5 +99,10 @@ class HookRunner:
         return "\n\n".join(blocks)
 
 
-def _key(agent: str, skill: str, context: ContextFile) -> str:
-    return f"{agent}\0{skill}\0{context.name}"
+def _key(agent: str, skill: str) -> str:
+    return f"{agent}\0{skill}"
+
+
+def _stack(contexts: Sequence[ContextFile]) -> str:
+    joined = "\0".join(f"{c.name}\0{fingerprint(c)}" for c in contexts)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
