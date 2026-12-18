@@ -110,7 +110,16 @@ class Scanner:
 
     def _walk(self, folder: Path, depth: int) -> None:
         real = _key(folder.resolve())
-        if real in self._visited or depth > MAX_DEPTH or self._outside(folder):
+        if real in self._visited or self._outside(folder):
+            return
+        if depth > MAX_DEPTH:
+            self._problems.append(
+                Problem(
+                    folder,
+                    f"nested deeper than {MAX_DEPTH} folders; not searched",
+                    Severity.WARNING,
+                )
+            )
             return
         self._visited.add(real)
         try:

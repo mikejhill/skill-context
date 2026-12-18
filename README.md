@@ -54,6 +54,9 @@ Links in a repository's context folders must stay inside that folder; links
 that lead elsewhere are ignored with a warning, so a repository cannot pull in
 files from another one. Links in `~/.agents/context/` may point anywhere.
 
+The search goes at most 8 folders deep below each context folder; deeper
+folders are skipped with a warning.
+
 A context is either:
 
 - **A single file**: any `.md` file whose frontmatter has `name` and `skills`.

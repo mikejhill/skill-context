@@ -319,6 +319,23 @@ class TestRunner:
         )
         assert "far body far body" in second
 
+    def test_stack_that_empties_and_returns_is_resent(
+        self, ws: Workspace, runner: HookRunner
+    ) -> None:
+        for i in range(30):
+            ws.context("home", f"c{i:02}.md", f"name: c{i:02}\nskills: s", "x" * 600)
+        folder = ws.home / ".agents/context"
+        moved = ws.root / "moved"
+
+        def load() -> str:
+            return runner.run(Harness.CLAUDE, claude_skill("s", ws.repo), ws.repo)
+
+        assert "omitted" in self.context_of(load())
+        folder.rename(moved)
+        assert load() == ""
+        moved.rename(folder)
+        assert "omitted" in self.context_of(load())
+
     def test_home_edit_resends_the_nearer_context(
         self, ws: Workspace, runner: HookRunner
     ) -> None:

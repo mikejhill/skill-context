@@ -133,6 +133,13 @@ class TestCodex:
             ("cat skills/a/SKILL.md~", ()),
             ("cat skills/a/SKILL.md/README", ()),
             ("cat skills/a/SKILL.md;", ("a",)),
+            ("sed 's|skills/foo/SKILL.md|x|' README.md", ()),
+            ("sed -n 1,80p skills/a/SKILL.md", ("a",)),
+            ("sed -e 's/x/y/' skills/a/SKILL.md", ("a",)),
+            ("awk '/skills\\/b\\/SKILL.md/' notes.md", ()),
+            ("awk -f prog.awk skills/a/SKILL.md", ("a",)),
+            ("Get-Content -Path 'C:/x y/skills/a/SKILL.md'", ("a",)),
+            ("grep -r skills/a/SKILL.md", ()),
         ],
     )
     def test_skill_file_reads(self, command: str, skills: tuple[str, ...]) -> None:

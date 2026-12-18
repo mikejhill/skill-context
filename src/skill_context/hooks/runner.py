@@ -84,8 +84,9 @@ class HookRunner:
                 start = _first_stale(
                     seen, agent, contexts, same_stack=seen.get(stack_key) == stack
                 )
-                if contexts:
-                    seen[stack_key] = stack
+                # Recorded even when empty, so a stack that empties and comes
+                # back counts as changed.
+                seen[stack_key] = stack
                 if start is None:
                     continue
                 # Nearer contexts refine farther ones, so everything nearer than

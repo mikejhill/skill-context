@@ -7,6 +7,7 @@ import pytest
 
 from skill_context.contexts.discovery import (
     MAX_BUNDLED_FILES,
+    MAX_DEPTH,
     discover,
     env_folder,
     find_roots,
@@ -108,6 +109,16 @@ class TestScan:
         assert "'name' must be" in messages
         assert "cannot read file" in messages
         assert all(p.severity is Severity.ERROR for p in catalog.problems)
+
+    def test_folders_past_the_depth_limit_are_reported(self, ws: Workspace) -> None:
+        deep = "/".join(f"d{i}" for i in range(MAX_DEPTH + 1))
+        ws.context("home", f"{deep}/x.md", "name: x\nskills: s")
+        ws.context("home", "d0/y.md", "name: y\nskills: s")
+        catalog = discover(ws.repo, ws.home)
+        assert [c.name for c in catalog.contexts] == ["y"]
+        (problem,) = catalog.problems
+        assert problem.severity is Severity.WARNING
+        assert "not searched" in problem.message
 
     def test_notes_with_a_rule_are_not_problems(self, ws: Workspace) -> None:
         ws.write("home/.agents/context/notes.md", "---\nA rule, then notes.\n")

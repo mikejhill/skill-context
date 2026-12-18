@@ -49,10 +49,11 @@ class HookEvent:
 
 
 _RESET_SOURCES = frozenset({"compact", "clear"})
-_SKILL_FILE = re.compile(
-    r"""(?:^|[\s"'`=(:/\\])skills[/\\]([^/\\\s"'`]+)[/\\]SKILL\.md(?=$|[\s"'`;|&)])""",
-    re.IGNORECASE,
+_SKILL_OPERAND = re.compile(
+    r"(?:^|[/\\])skills[/\\]([^/\\]+)[/\\]SKILL\.md$", re.IGNORECASE
 )
+_PROGRAM_READERS = frozenset({"sed", "awk"})
+_PROGRAM_OPTIONS = frozenset({"-e", "-f", "--expression", "--file"})
 _READERS = frozenset(
     {
         "cat",
@@ -116,10 +117,56 @@ def skills_in_command(command: str) -> tuple[str, ...]:
     if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'":
         inner = inner[1:-1]
     for segment in _segments(inner):
-        words = segment.strip().lstrip("&").split(maxsplit=1)
-        if len(words) == 2 and _reader(words[0]):  # noqa: PLR2004 - reader and args
-            found.extend(_SKILL_FILE.findall(words[1]))
+        words = _words(segment.strip().lstrip("&"))
+        if words and _reader(words[0]):
+            for operand in _file_operands(words):
+                match = _SKILL_OPERAND.search(operand)
+                if match is not None:
+                    found.append(match.group(1))
     return _unique(found)
+
+
+def _words(segment: str) -> list[str]:
+    """Split on whitespace outside quotes and drop the quotes; keep backslashes."""
+    words: list[str] = []
+    current: list[str] = []
+    quote = ""
+    started = False
+    for char in segment:
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                current.append(char)
+        elif char in "\"'":
+            quote, started = char, True
+        elif char.isspace():
+            if started:
+                words.append("".join(current))
+            current.clear()
+            started = False
+        else:
+            current.append(char)
+            started = True
+    if started:
+        words.append("".join(current))
+    return words
+
+
+def _file_operands(words: list[str]) -> list[str]:
+    """The reader's file arguments: no options, and no sed or awk program."""
+    program = _base(words[0]) in _PROGRAM_READERS
+    operands: list[str] = []
+    skip = False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif word in _PROGRAM_OPTIONS and program:
+            skip, program = True, False
+        elif not word.startswith("-"):
+            operands.append(word)
+    # Without -e or -f, sed's and awk's first operand is the program itself.
+    return operands[1:] if program else operands
 
 
 def _segments(command: str) -> list[str]:
@@ -159,9 +206,13 @@ def _is_shell(word: str) -> bool:
     return name.removesuffix(".exe") in _SHELLS
 
 
-def _reader(word: str) -> bool:
+def _base(word: str) -> str:
     name = word.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].casefold()
-    return name.removesuffix(".exe") in _READERS
+    return name.removesuffix(".exe")
+
+
+def _reader(word: str) -> bool:
+    return _base(word) in _READERS
 
 
 def _claude(payload: Mapping[str, object], event: str, cwd: Path) -> HookEvent:
