@@ -5,6 +5,8 @@ name: Security
 # check `security / pass`.
 on:
   pull_request:
+    # edited: a pull request moved to another base branch gets compared again
+    types: [opened, synchronize, reopened, edited]
   merge_group:
   push:
     branches: [main]
