@@ -18,7 +18,7 @@ computed from [Conventional Commits](https://www.conventionalcommits.org/) on
    The App is required: without it the Release job fails with "release App not
    configured".
 3. Merging the release pull request tags `vX.Y.Z` (as the App) and creates
-   the GitHub release. The App's tag push starts the **Release** workflow on
+   the GitHub release as a draft. The App's tag push starts the **Release** workflow on
    the tag, which checks that the tag is a SemVer tag on `main` with a GitHub
    release, waits for `main`'s CI run on exactly the tagged commit and stops
    unless it passed, builds the sdist and wheel once from exactly the tagged commit,
@@ -26,7 +26,7 @@ computed from [Conventional Commits](https://www.conventionalcommits.org/) on
    build provenance, and attaches the files to the release. Runs on `main`
    never build or publish.
 4. The same files are published to PyPI through trusted publishing (no API
-   tokens).
+   tokens). Then the draft GitHub release is published.
 
 | Commit | Example | Next version from 0.4.2 |
 | --- | --- | --- |

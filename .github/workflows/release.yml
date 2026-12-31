@@ -38,9 +38,6 @@ jobs:
     with:
       app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
       auto-merge: ${{ vars.RELEASE_AUTO_MERGE == 'true' }}
-      # Releases are published at once (no draft), so the draft/tag-run config
-      # checks do not apply yet.
-      tag-run: false
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
@@ -52,7 +49,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      # A draft release is visible only with write access. This job checks
+      # out and runs nothing from the repository.
+      contents: write
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       sha: ${{ steps.resolve.outputs.sha }}
@@ -168,3 +167,35 @@ jobs:
           path: dist/
       - name: Publish (trusted publishing, PEP 740 attestations)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  publish-release:
+    name: Publish the GitHub release
+    # Release Please creates the release as a draft; it goes public only after the
+    # files are attached and the registry has them.
+    needs: [require-ci, github-release, publish-pypi]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' &&
+      needs.require-ci.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=false; [[ "$TAG" == *-* ]] && pre=true
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          case "$draft" in
+            true)
+              # make_latest=legacy: a late recovery of an older tag does not become Latest.
+              id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+                -F draft=false -F prerelease="$pre" -f make_latest=legacy > /dev/null ;;
+            false) echo "$TAG is already published" ;;
+            *) echo "::error::Could not read the release state of $TAG"; exit 1 ;;
+          esac
