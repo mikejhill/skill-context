@@ -20,7 +20,8 @@ computed from [Conventional Commits](https://www.conventionalcommits.org/) on
 3. Merging the release pull request tags `vX.Y.Z` (as the App) and creates
    the GitHub release. The App's tag push starts the **Release** workflow on
    the tag, which checks that the tag is a SemVer tag on `main` with a GitHub
-   release, builds the sdist and wheel once from exactly the tagged commit,
+   release, waits for `main`'s CI run on exactly the tagged commit and stops
+   unless it passed, builds the sdist and wheel once from exactly the tagged commit,
    checks that the version matches, installs the wheel and runs it, attests
    build provenance, and attaches the files to the release. Runs on `main`
    never build or publish.
@@ -52,6 +53,10 @@ rebuild and attach its files:
 ```powershell
 gh workflow run release.yml --ref vX.Y.Z
 ```
+
+If the release stopped because CI failed for such a reason, rerun CI's failed
+jobs, then the release's. If the commit has no CI run, start one first with
+`gh workflow run ci.yml --ref vX.Y.Z`.
 
 This never creates a tag or a release; version tags are immutable. If the
 build failed because of the tagged source, fix it on `main` with a `fix:`
